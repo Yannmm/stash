@@ -57,6 +57,16 @@ class SidebarViewModel: ObservableObject, CascadeJudge {
         return Set(parentIds)
     }
     
+    private func ancestorIds(of id: UUID, in entries: [any Entry]) -> Set<UUID> {
+        var result = Set<UUID>()
+        var current = entries.findBy(id: id)?.parentId
+        while let pid = current, !result.contains(pid) {
+            result.insert(pid)
+            current = entries.findBy(id: pid)?.parentId
+        }
+        return result
+    }
+    
     func delete(_ id: UUID) {
         guard let entry = entries.findBy(id: id) else { return }
         do {
@@ -87,6 +97,20 @@ class SidebarViewModel: ObservableObject, CascadeJudge {
     }
     
     private func _bind() {
+        // Keep the selected group visible: expand all of its ancestors.
+        // (A no-op for selections made by tapping, since those rows are already visible.)
+        wrapper.$selection
+            .compactMap({ $0 })
+            .receive(on: DispatchQueue.main)
+            .sink(receiveValue: { [weak self] id in
+                guard let self else { return }
+                let ancestors = self.ancestorIds(of: id, in: self.allEntries)
+                if !ancestors.isSubset(of: self.expansions) {
+                    self.expansions.formUnion(ancestors)
+                }
+            })
+            .store(in: &_cancellables)
+        
         Publishers.CombineLatest3(housekeeper.$storedEntries, $expansions, wrapper.$selection)
             .map { [unowned self] a, b, c in
                 self.visibleGroups(a, b, c)

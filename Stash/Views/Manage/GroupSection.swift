@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 extension ManageView.Sidebar {
     struct GroupSection: View {
         @EnvironmentObject var viewModel: SidebarViewModel
+        let proxy: ScrollViewProxy
         @State private var drag: SidebarViewModel.Row?
         
         // macOS 26 SwiftUI List reuse bug:
@@ -56,6 +57,15 @@ extension ManageView.Sidebar {
                     }
                 } header: {
                     SectionHeader(title: "Groups")
+                }
+                .onReceive(viewModel.wrapper.$reveal.compactMap({ $0 })) { id in
+                    // Wait for ancestor expansion to land in `rows` and lay out before scrolling.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo("\(id)-\(_version)", anchor: .center)
+                        }
+                        viewModel.wrapper.reveal = nil
+                    }
                 }
             }
         }

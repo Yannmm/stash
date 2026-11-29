@@ -14,6 +14,7 @@ extension ManageView {
         let onOpenSettings: () -> Void
         
         var body: some View {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     GroupSection.Row(
@@ -32,9 +33,10 @@ extension ManageView {
                         onUngroup: { _ in }) { _, __ in
                             return .none
                         }
-                    GroupSection()
+                    GroupSection(proxy: proxy)
                 }
                 .padding(.horizontal, 16)
+            }
             }
             // The list scrolls under the status bar
             .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -41,6 +41,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private var window2: NSWindow?
     
+    private let manageWrapper = GroupSelectionWrapper()
+    
     private func initialize() {
         let savedApproach = Pref.value(for: Pref.Key.synchronizerApproach) ?? Synchronizer.Option.local
         let localProvider = Synchronizer.OnPremiseProvider()
@@ -200,7 +202,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     private func setupWindow2() {
-        let manageView = ManageView(wrapper: GroupSelectionWrapper(), onOpenSettings: { [weak self] in
+        let manageView = ManageView(wrapper: self.manageWrapper, onOpenSettings: { [weak self] in
             self?.settings()
         })
             .environmentObject(housekeeper)
@@ -260,6 +262,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let window = window2 else { return }
         _openWindow(window)
+    }
+    
+    /// Opens the manage view scoped to `groupId` (all entries when nil), with its search field filled by `text`.
+    func openManage(searching text: String, in groupId: UUID?) {
+        manageWrapper.pendingSearch = .init(text: text, groupId: groupId)
+        manage()
     }
     
     private func _openWindow(_ window: NSWindow) {
