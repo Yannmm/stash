@@ -14,6 +14,7 @@ extension ManageView {
         let onOpenSettings: () -> Void
         
         var body: some View {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     GroupSection.Row(
@@ -32,13 +33,30 @@ extension ManageView {
                         onUngroup: { _ in }) { _, __ in
                             return .none
                         }
-                    GroupSection()
+                    GroupSection(proxy: proxy)
                 }
                 .padding(.horizontal, 16)
+            }
             }
             // The list scrolls under the status bar
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 StatusBar(onTap: onOpenSettings)
+            }
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            viewModel.toggleAll()
+                        }
+                    } label: {
+                        Label(viewModel.allExpanded ? "Collapse All" : "Expand All",
+                              systemImage: viewModel.allExpanded
+                                  ? "rectangle.compress.vertical"
+                                  : "rectangle.expand.vertical")
+                    }
+                    .help(viewModel.allExpanded ? "Collapse All Groups" : "Expand All Groups")
+                    .disabled(!viewModel.canToggleAll)
+                }
             }
             .environmentObject(viewModel)
             .alert("Error", isPresented: Binding(

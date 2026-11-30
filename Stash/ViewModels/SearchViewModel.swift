@@ -33,6 +33,11 @@ class SearchViewModel: ObservableObject {
     @Published var keyboardAction: KeyboardAction?
     @Published var index: Int?
     @Published var depth: Depth = .root
+    /// The group currently drilled into; nil at root.
+    @Published private(set) var groupId: UUID?
+    
+    /// Whether there are actual results, ignoring the "Back to" row.
+    var hasResults: Bool { items.contains(where: { !$0.isBack }) }
     
     let _bookmark = PassthroughSubject<Bookmark, Never>()
     
@@ -67,7 +72,7 @@ class SearchViewModel: ObservableObject {
         // For back only
         let parent1 = _select.filter({ $0.isBack })
             .withLatestFrom(current_entry, resultSelector: { a, b in b?.parentId })
-            .withLatestFrom(Just(housekeeper.storedEntries), resultSelector: { a, b in a == nil ? nil : b.findBy(id: a!) })
+            .withLatestFrom(housekeeper.$storedEntries, resultSelector: { a, b in a == nil ? nil : b.findBy(id: a!) })
         
         // For back, parent become current
         parent1.sink(receiveValue: current_entry.send)
@@ -84,9 +89,11 @@ class SearchViewModel: ObservableObject {
         current_entry
             .compactMap({ $0 })
             .filter({ $0.container })
-            .map({ Depth.group($0.name) })
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.depth = $0 }
+            .sink { [weak self] in
+                self?.groupId = $0.id
+                self?.depth = .group($0.name)
+            }
             .store(in: &cancellables)
         
         
@@ -94,12 +101,15 @@ class SearchViewModel: ObservableObject {
         current_entry
             .filter({ $0 == nil })
             .dropFirst()
-            .sink { [weak self] _ in self?.depth = .root }
+            .sink { [weak self] _ in
+                self?.groupId = nil
+                self?.depth = .root
+            }
             .store(in: &cancellables)
         
         let children2 = current_entry
             .filter({ $0 == nil || $0!.container })
-            .withLatestFrom(Just(housekeeper.storedEntries), resultSelector: {($0, $1)})
+            .withLatestFrom(housekeeper.$storedEntries, resultSelector: {($0, $1)})
             .map({ $0.0 == nil ? $0.1 : $0.0!.children(among: $0.1) })
         
         children2
@@ -124,7 +134,7 @@ class SearchViewModel: ObservableObject {
         let seachItems = CurrentValueSubject<[SearchItem], Never>([])
         
         entries
-            .withLatestFrom(Just(housekeeper.storedEntries), resultSelector: { ($0, $1) })
+            .withLatestFrom(housekeeper.$storedEntries, resultSelector: { ($0, $1) })
             .map({ event in
                 event.0.map({ e in
                     var detail: String!
@@ -148,7 +158,7 @@ class SearchViewModel: ObservableObject {
         
         let parent2 = current_entry
             .map({ $0?.parentId })
-            .withLatestFrom(Just(housekeeper.storedEntries), resultSelector: {($0, $1)})
+            .withLatestFrom(housekeeper.$storedEntries, resultSelector: {($0, $1)})
             .map({ event in event.0 == nil ? nil : event.1.first(where: { event.0 == $0.id }) })
         
         Publishers.CombineLatest3(seachItems, $query.map({ $0.lowercased() }), $depth)

@@ -64,6 +64,22 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
     }
     
     private func _bind() {
+        // Search handed over from the search panel: apply its scope, then the text.
+        wrapper.$pendingSearch
+            .compactMap({ $0 })
+            .receive(on: DispatchQueue.main)
+            .sink(receiveValue: { [weak self] pending in
+                guard let self else { return }
+                self.wrapper.pendingSearch = nil
+                self.wrapper.selection = pending.groupId
+                self.wrapper.reveal = pending.groupId
+                self.hashtagFilter = nil
+                // Match the search panel: it searches all entries at root, but only direct children inside a group.
+                self.hierarchy = pending.groupId == nil ? .descendant : .child
+                self.search = pending.text
+            })
+            .store(in: &_cancellables)
+
         wrapper.$selection
             .map({ id in self.housekeeper.storedEntries.first(where: { $0.id == id }) as? Group })
             .receive(on: DispatchQueue.main)

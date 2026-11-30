@@ -19,6 +19,9 @@ extension AppDelegate {
                                             SearchView(viewModel: self.searchViewModel, onTap: { [weak self] in
                                                 self?.act(upon: $0)
                                                 self?.searchPanel?.close()
+                                            }, onManage: { [weak self] text, groupId in
+                                                self?.searchPanel?.close()
+                                                self?.openManage(searching: text, in: groupId)
                                             })
                                          ),
             atTopLeft: searchPanelPosition,

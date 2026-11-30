@@ -16,6 +16,7 @@ struct SearchView: View {
     @State private var visibleRange: Range<Int> = 0..<0
     
     let onTap: (any Entry) -> Void
+    let onManage: (_ text: String, _ groupId: UUID?) -> Void
     
     var body: some View {
         VStack(spacing: 0) {
@@ -119,6 +120,17 @@ struct SearchView: View {
                         .foregroundColor(.secondary)
                 }
                 .buttonStyle(BorderlessButtonStyle()) // Important for macOS!
+            }
+            if viewModel.hasResults {
+                Button(action: {
+                    onManage(viewModel.query, viewModel.groupId)
+                }) {
+                    Image(systemName: "list.bullet.rectangle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.theme)
+                }
+                .buttonStyle(BorderlessButtonStyle())
+                .help("Show in Manage View")
             }
         }
         .padding(.horizontal, 10)
