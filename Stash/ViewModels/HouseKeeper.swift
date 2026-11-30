@@ -54,10 +54,18 @@ class Housekeeper: ObservableObject {
     }
     
     func delete(entry: any Entry) throws {
-        var ids = Set([entry.id])
-        if entry.container {
-            let allDescendants = entry.descendants(among: storedEntries)
-            ids.formUnion(allDescendants.map(\.id))
+        try delete(entries: [entry])
+    }
+
+    /// Deletes the entries and all their descendants, saving once.
+    func delete(entries: [any Entry]) throws {
+        guard !entries.isEmpty else { return }
+        var ids = Set<UUID>()
+        for entry in entries {
+            ids.insert(entry.id)
+            if entry.container {
+                ids.formUnion(entry.descendants(among: storedEntries).map(\.id))
+            }
         }
         recentEntries.removeAll { ids.contains($0.0.id) }
         storedEntries.removeAll { ids.contains($0.id) }

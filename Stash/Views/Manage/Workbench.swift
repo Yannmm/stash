@@ -13,26 +13,26 @@ import UniformTypeIdentifiers
 extension ManageView {
     struct Workbench: View {
         @StateObject var viewModel: WorkbenchViewModel
-        @State private var selection: WorkbenchViewModel.Row?
         @State private var presentBookmarkEditor = false
         @State private var presentGroupEditor = false
-        
-        private var parentId: UUID? {
-            (selection?.expandable ?? false) ? selection!.id : viewModel.wrapper.selection
-        }
-        
+
+        private var parentId: UUID? { viewModel.addTarget }
+
         var body: some View {
-            Sheet(selection: $selection)
+            Sheet()
                 .searchable(text: $viewModel.search, placement: .toolbar)
                 .toolbar {
                     Toolbar(hierarchy: $viewModel.hierarchy,
                             title: viewModel.title,
                             groupCount: viewModel.groupCount,
                             bookmarkCount: viewModel.bookmarkCount,
+                            selectedCount: viewModel.selection.count,
+                            visibleCount: viewModel.rows.count,
                             hashtags: viewModel.hashtags,
                             hashtagFilter: $viewModel.hashtagFilter,
                             presentBookmarkEditor: $presentBookmarkEditor,
-                            presentGroupEditor: $presentGroupEditor)
+                            presentGroupEditor: $presentGroupEditor,
+                            onDelete: { viewModel.requestDelete() })
                 }
                 .sheet(isPresented: $presentBookmarkEditor) {
                     BookmarkEditor(viewModel: BookmarkEditorViewModel(mode: .create(parentId),
@@ -55,11 +55,35 @@ extension ManageView {
                 } message: {
                     Text(viewModel.error?.localizedDescription ?? "")
                 }
-                .onChange(of: viewModel.wrapper.selection) { _, _ in
-                    selection = nil
+                .alert(
+                    viewModel.pendingDeletion.map { viewModel.deletionPrompt($0).title } ?? "",
+                    isPresented: Binding(
+                        get: { viewModel.pendingDeletion != nil },
+                        set: { if !$0 { viewModel.pendingDeletion = nil } }
+                    ),
+                    presenting: viewModel.pendingDeletion
+                ) { ids in
+                    Button("Delete", role: .destructive) {
+                        viewModel.delete(ids)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { ids in
+                    Text(viewModel.deletionPrompt(ids).message)
                 }
-                .onChange(of: viewModel.hierarchy) { _, _ in
-                    selection = nil
+                .alert(
+                    viewModel.pendingOpen.map { "Open \($0.count) bookmarks?" } ?? "",
+                    isPresented: Binding(
+                        get: { viewModel.pendingOpen != nil },
+                        set: { if !$0 { viewModel.pendingOpen = nil } }
+                    ),
+                    presenting: viewModel.pendingOpen
+                ) { ids in
+                    Button("Open") {
+                        viewModel.open(ids)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in
+                    Text("Each bookmark opens in its own tab or app.")
                 }
         }
     }
@@ -77,15 +101,16 @@ struct RowFrameKey: PreferenceKey {
 fileprivate extension ManageView.Workbench {
     private struct Sheet: View {
         @EnvironmentObject var viewModel: WorkbenchViewModel
-        @Binding var selection: WorkbenchViewModel.Row?
         @State private var drag: WorkbenchViewModel.Row?
         @State private var width1: CGFloat = Constant.initialWidth1
         @State private var width2: CGFloat = Constant.initialWidth2
         @State private var width3: CGFloat = Constant.initialWidth3
         @State private var dragTarget: (Int, DragPosition, UUID)?
         
-        @FocusState private var focusedRow: UUID?
-        @FocusState private var focused: Bool
+        /// Window is key and no text field is editing: selected rows draw emphasized (blue), like Finder.
+        @State private var listActive = false
+        /// Row whose editor popover is shown (Return on a single selection, or "Edit").
+        @State private var editingId: UUID?
         
         private enum ScrollTarget {
             static let headerId = "workbench.header"
@@ -109,20 +134,23 @@ fileprivate extension ManageView.Workbench {
                                         .id(ScrollTarget.headerId)
                                     )
                                     {
+                                        let menuSummary = viewModel.menuSummary()
                                         ForEach(Array(viewModel.rows.enumerated()), id: \.element.id) { index, row in
                                             Row(
                                                 index: index,
                                                 row: row,
-                                                selection: $selection,
                                                 drag: $drag,
-                                                focused: $focusedRow,
+                                                isSelected: viewModel.selection.contains(row.id),
+                                                listActive: listActive,
+                                                menuSummary: menuSummary,
+                                                presentEditor: Binding(
+                                                    get: { editingId == row.id },
+                                                    set: { editingId = $0 ? row.id : (editingId == row.id ? nil : editingId) }
+                                                ),
                                                 width1: width1,
                                                 width2: width2,
                                                 totalWidth: max(totalWidth, gproxy.size.width),
                                                 search: viewModel.search,
-                                                onKeyboardNavigate: { direction in
-                                                    navigate(direction)
-                                                },
                                                 onDrop: { id, subjectId, position in
                                                     viewModel.move(subjectId, relativeTo: id, position: position)
                                                     
@@ -138,9 +166,6 @@ fileprivate extension ManageView.Workbench {
                                                     viewModel.indentColor(index)
                                                 },
                                                 dragTarget: $dragTarget,
-                                                onOpen: { viewModel.open($0) },
-                                                onCopy: { viewModel.copy($0) },
-                                                onDelete: { viewModel.delete($0) },
                                                 onUngroup: { viewModel.ungroup($0) },
                                                 onToggle: { id in
                                                     withAnimation(.easeInOut(duration: 0.25)) {
@@ -160,46 +185,27 @@ fileprivate extension ManageView.Workbench {
                                 }
                                 // Animate reorder even when `rows` is updated asynchronously via Combine.
                                 .animation(.easeInOut(duration: 0.25), value: viewModel.rows.map(\.id))
-                                Spacer(minLength: 0)
+                                // Clicking empty space below the rows clears the selection (Finder).
+                                Color.clear
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        viewModel.selection.clear()
+                                    }
                             }
                             .frame(minHeight: gproxy.size.height)
                         }
-                        .focusable()
-                        .focused($focused)
-                        .focusEffectDisabled()
-                        .onKeyPress(.downArrow, phases: [.down, .repeat], action: { result in
-                            DispatchQueue.main.async {
-                                navigate(.down)
-                            }
-                            return .handled
-                        })
-                        .onKeyPress(.upArrow, phases: [.down, .repeat], action: { result in
-                            DispatchQueue.main.async {
-                                navigate(.up)
-                            }
-                            return .handled
-                        })
-                        .onAppear {
-                            if selection == nil {
-                                focused = true
-                            }
-                        }
-                        .onChange(of: selection) { _, newValue in
-                            guard let row = newValue else {
-                                focusedRow = nil
-                                focused = true
-                                return
-                            }
-                            focusedRow = row.id
-                            focused = false
+                        .background(ListKeyMonitor(isActive: $listActive, onKey: handleKey))
+                        .onChange(of: viewModel.selection.cursor) { _, newValue in
+                            guard let id = newValue else { return }
                             DispatchQueue.main.async {
                                 withAnimation(.easeInOut(duration: 0.12)) {
-                                    if row == viewModel.rows.first {
+                                    if id == viewModel.rows.first?.id {
                                         sproxy.scrollTo(ScrollTarget.headerId, anchor: .top)
-                                    } else if row == viewModel.rows.last {
-                                        sproxy.scrollTo(row.id, anchor: .bottom)
+                                    } else if id == viewModel.rows.last?.id {
+                                        sproxy.scrollTo(id, anchor: .bottom)
                                     } else {
-                                        sproxy.scrollTo(row.id)
+                                        sproxy.scrollTo(id)
                                     }
                                 }
                             }
@@ -281,34 +287,59 @@ fileprivate extension ManageView.Workbench {
         private var totalWidth: CGFloat {
             width1 + width2 + width3 + Constant.resizerWidth * 2
         }
-        
-        private func navigate(_ direction: MoveCommandDirection) {
-            guard !viewModel.rows.isEmpty else { return }
-            
-            let currentIndex = viewModel.rows.firstIndex(where: { $0 == selection })
-            
-            let newIndex: Int
-            switch direction {
-            case .down:
-                if let i = currentIndex {
-                    newIndex = (i + 1) % viewModel.rows.count
+
+        /// Finder-style list keys. Returns true when handled (the event is then swallowed,
+        /// so e.g. ⌘A selects rows instead of reaching the main menu).
+        private func handleKey(_ event: NSEvent) -> Bool {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad, .function])
+            let command = flags == .command
+            let plain = flags.isEmpty
+            switch event.keyCode {
+            case KeyCode.up, KeyCode.down:
+                let direction: WorkbenchSelection.Direction = event.keyCode == KeyCode.up ? .up : .down
+                if flags == .shift {
+                    viewModel.selection.extend(direction, in: viewModel.rowIds)
+                } else if plain {
+                    viewModel.selection.move(direction, in: viewModel.rowIds)
                 } else {
-                    newIndex = 0
+                    return false
                 }
-            case .up:
-                if let i = currentIndex {
-                    newIndex = (i - 1 + viewModel.rows.count) % viewModel.rows.count
-                } else {
-                    newIndex = viewModel.rows.count - 1
-                }
+                return true
+            case KeyCode.a where command:
+                viewModel.selection.selectAll(viewModel.rowIds)
+                return true
+            case KeyCode.delete where command, KeyCode.forwardDelete where command:
+                // ⌘⌫ only; plain ⌫ stays unbound to avoid accidental deletes.
+                viewModel.requestDelete()
+                return true
+            case KeyCode.space where plain:
+                viewModel.requestOpen()
+                return true
+            case KeyCode.escape where plain:
+                guard !viewModel.selection.isEmpty else { return false }
+                viewModel.selection.clear()
+                return true
+            case KeyCode.returnKey where plain, KeyCode.enter where plain:
+                // Editing only makes sense for a single row.
+                guard let id = viewModel.selection.single else { return false }
+                editingId = id
+                return true
             default:
-                return
+                return false
             }
-            
-            let newRow = viewModel.rows[newIndex]
-            if selection != newRow {
-                selection = newRow
-            }
+        }
+
+        private enum KeyCode {
+            static let a: UInt16 = 0
+            static let returnKey: UInt16 = 36
+            static let space: UInt16 = 49
+            static let delete: UInt16 = 51
+            static let escape: UInt16 = 53
+            static let enter: UInt16 = 76
+            static let forwardDelete: UInt16 = 117
+            static let down: UInt16 = 125
+            static let up: UInt16 = 126
         }
     }
 }
@@ -365,33 +396,34 @@ fileprivate extension ManageView.Workbench {
     struct Row: View {
         let index: Int
         let row: WorkbenchViewModel.Row
-        @Binding var selection: WorkbenchViewModel.Row?
         @Binding var drag: WorkbenchViewModel.Row?
-        let focused: FocusState<UUID?>.Binding
+        let isSelected: Bool
+        let listActive: Bool
+        /// Shared multi-selection menu data; nil unless several rows are selected.
+        let menuSummary: WorkbenchViewModel.MenuSummary?
+        @Binding var presentEditor: Bool
         let width1: CGFloat
         let width2: CGFloat
         let totalWidth: CGFloat
         let search: String
-        let onKeyboardNavigate: (MoveCommandDirection) -> Void
         let onDrop: (UUID, UUID, DragPosition) -> Void
         let cascade: (UUID, UUID) -> CascadeOrder
         let indentColor: (Int) -> Color
         @Binding var dragTarget: (Int, DragPosition, UUID)?
-        let onOpen: (UUID) -> Void
-        let onCopy: (UUID) -> Void
-        let onDelete: (UUID) -> Void
         let onUngroup: (UUID) -> Void
         let onToggle: (UUID) -> Void
         @State private var dragPosition: DragPosition? = nil
         private var hasIndicator: Bool { _propose(dragPosition)?.operation == .move }
         private var height: CGFloat { Constant.rowHeight }
         
-        @State private var presentEditor = false
         @State private var presentContextMenu = false
-        @State private var presentDeletionAlert: Bool = false
         @State private var presentUngroupAlert: Bool = false
         
         @EnvironmentObject var housekeeper: Housekeeper
+        @EnvironmentObject var viewModel: WorkbenchViewModel
+        
+        /// Multi-row menu applies when this row is part of a multi-selection.
+        private var multiMenu: WorkbenchViewModel.MenuSummary? { isSelected ? menuSummary : nil }
         
         var body: some View {
             HStack(spacing: 0) {
@@ -452,33 +484,14 @@ fileprivate extension ManageView.Workbench {
             )
             .background(
                 RightClickMonitorView {
+                    // Finder: right-clicking outside the selection selects only that row first.
+                    if !isSelected {
+                        viewModel.selection.click(row.id)
+                    }
                     presentContextMenu = true
                 }
             )
-            .focusable()
-            .focused(focused, equals: row.id)
-            .focusEffectDisabled()
             .help(row.extra ?? "")
-            .onKeyPress(.return, action: {
-                presentEditor = true
-                return .handled
-            })
-            .onKeyPress(.space, action: {
-                onOpen(row.id)
-                return .handled
-            })
-            .onKeyPress(.downArrow, action: {
-                onKeyboardNavigate(.down)
-                return .handled
-            })
-            .onKeyPress(.upArrow, action: {
-                onKeyboardNavigate(.up)
-                return .handled
-            })
-            .onKeyPress(.escape, action: {
-                selection = nil
-                return .handled
-            })
             .popover(isPresented: $presentEditor) {
                 SwiftUI.Group {
                     switch row.entryType {
@@ -518,16 +531,26 @@ fileprivate extension ManageView.Workbench {
 //                cascade: cascade,
                 propose: _propose
             ))
-            .onTapGesture(count: 2) {
-                if row.expandable {
-                    onToggle(row.id)
-                } else {
-                    onOpen(row.id)
-                }
-            }
+            // One tap gesture reading the click count: stacking `onTapGesture(count: 2)` in front
+            // of a single tap makes every click wait out the double-click interval.
             .onTapGesture {
-                selection = row
-                focused.wrappedValue = row.id
+                let event = NSApp.currentEvent
+                let flags = event?.modifierFlags ?? NSEvent.modifierFlags
+                if (event?.clickCount ?? 1) >= 2, !flags.contains(.command), !flags.contains(.shift) {
+                    // Double-click acts on this row only.
+                    viewModel.selection.click(row.id)
+                    if row.expandable {
+                        onToggle(row.id)
+                    } else {
+                        viewModel.open(row.id)
+                    }
+                } else if flags.contains(.command) {
+                    viewModel.selection.commandClick(row.id)
+                } else if flags.contains(.shift) {
+                    viewModel.selection.shiftClick(row.id, in: viewModel.rowIds)
+                } else {
+                    viewModel.selection.click(row.id)
+                }
             }
             .contextMenu {
                 Text(row.title)
@@ -535,41 +558,51 @@ fileprivate extension ManageView.Workbench {
                     Text(extra)
                 }
                 Divider()
-                if row.actionable {
-                    Button("Open") {
-                        onOpen(row.id)
+                if let menu = multiMenu {
+                    let openable = menu.openable
+                    let copyable = menu.copyable
+                    if !openable.isEmpty {
+                        Button("Open \(openable.count) Items") {
+                            viewModel.requestOpen(openable)
+                        }
                     }
-                }
-                if row.copyable {
-                    Button("Copy") {
-                        onCopy(row.id)
+                    if !copyable.isEmpty {
+                        Button("Copy \(copyable.count) Links") {
+                            viewModel.copy(copyable)
+                        }
                     }
-                }
-                Button("Edit") {
-                    selection = row
-                    presentEditor = true
-                }
-                Divider()
-                if row.entryType == .directory {
-                    Button("Ungroup") {
-                        presentUngroupAlert = true
+                    Divider()
+                    Button("Delete \(menu.deleteCount) Items", role: .destructive) {
+                        viewModel.requestDelete(menu.targets)
                     }
-                }
-                Button("Delete", role: .destructive) {
-                    presentDeletionAlert = true
+                } else {
+                    if row.actionable {
+                        Button("Open") {
+                            viewModel.open(row.id)
+                        }
+                    }
+                    if row.copyable {
+                        Button("Copy") {
+                            viewModel.copy(row.id)
+                        }
+                    }
+                    Button("Edit") {
+                        viewModel.selection.click(row.id)
+                        presentEditor = true
+                    }
+                    Divider()
+                    if row.entryType == .directory {
+                        Button("Ungroup") {
+                            presentUngroupAlert = true
+                        }
+                    }
+                    Button("Delete", role: .destructive) {
+                        viewModel.requestDelete([row.id])
+                    }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
                 presentContextMenu = false
-            }
-            .onChange(of: presentEditor) { _, isPresented in
-                guard !isPresented, selection == row else { return }
-                // When the popover is dismissed (e.g. Esc), restore keyboard focus
-                // so arrow-key navigation continues to work.
-                focused.wrappedValue = nil
-                DispatchQueue.main.async {
-                    focused.wrappedValue = row.id
-                }
             }
             .onChange(of: dragPosition) { _, newValue in
                 if let position = newValue, hasIndicator {
@@ -578,21 +611,6 @@ fileprivate extension ManageView.Workbench {
                     dragTarget = nil
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                if selection == row {
-                    focused.wrappedValue = nil
-                    DispatchQueue.main.async {
-                        focused.wrappedValue = row.id
-                    }
-                }
-            }
-            .alert("Sure to delete \"\(row.title)\" ?", isPresented: $presentDeletionAlert, actions: {
-                Button("Remove", role: .destructive) {
-                    onDelete(row.id)
-                }
-            }, message: {
-                Text(deletionMessage)
-            })
             .alert("Sure to ungroup \"\(row.title)\" ?", isPresented: $presentUngroupAlert, actions: {
                 Button("Confirm", role: .destructive) {
                     onUngroup(row.id)
@@ -632,8 +650,8 @@ fileprivate extension ManageView.Workbench {
         }
         
         private var backgroundColor: Color {
-            if selection == row {
-                if dragTarget != nil {
+            if isSelected {
+                if dragTarget != nil || !listActive {
                     return Color(nsColor: .unemphasizedSelectedContentBackgroundColor).opacity(0.8)
                 }
                 return Color(nsColor: .selectedContentBackgroundColor).opacity(0.8)
@@ -643,26 +661,17 @@ fileprivate extension ManageView.Workbench {
         }
         
         private var contextBorderColor1: Color {
-            if selection == row {
+            if isSelected {
                 return Color.clear
             }
             return Color.accentColor
         }
         
         private var contextBorderColor2: Color {
-            if selection == row {
+            if isSelected {
                 return Color.white
             }
             return Color.accentColor
-        }
-        
-        private var deletionMessage: String {
-            switch row.entryType {
-            case .bookmark:
-                return "This action cannot be undone."
-            case .directory:
-                return "All bookmarks and sub-groups will also get deleted. This action cannot be undone."
-            }
         }
     }
 }

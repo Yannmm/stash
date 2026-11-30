@@ -13,6 +13,8 @@ extension ManageView.Workbench {
         let title: String
         let groupCount: Int
         let bookmarkCount: Int
+        let selectedCount: Int
+        let visibleCount: Int
         let hashtags: [String]
         @Binding var hashtagFilter: String?
         
@@ -20,17 +22,20 @@ extension ManageView.Workbench {
         // focusing a text field inside a toolbar popover re-enters SwiftUI's toolbar update and hangs the main thread.
         @Binding var presentBookmarkEditor: Bool
         @Binding var presentGroupEditor: Bool
+        let onDelete: () -> Void
         @Environment(\.dismissSearch) private var dismissSearch
         
         var body: some ToolbarContent {
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .navigation) {
-                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount)
+                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount,
+                          selectedCount: selectedCount, visibleCount: visibleCount)
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .navigation) {
-                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount)
+                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount,
+                          selectedCount: selectedCount, visibleCount: visibleCount)
                 }
             }
             
@@ -86,6 +91,12 @@ extension ManageView.Workbench {
                     }
                 }
                 
+                Button(action: onDelete) {
+                    Label("Delete", systemImage: "trash")
+                }
+                .disabled(selectedCount == 0)
+                .help("Delete Selected Items")
+                
                 Menu {
                     Picker("Tag Filter", selection: $hashtagFilter) {
                         Text("None")
@@ -117,6 +128,8 @@ extension ManageView.Workbench {
             let title: String
             let groupCount: Int
             let bookmarkCount: Int
+            let selectedCount: Int
+            let visibleCount: Int
             
             var body: some View {
                 HStack {
@@ -131,6 +144,9 @@ extension ManageView.Workbench {
             }
             
             private var description: String {
+                if selectedCount > 1 {
+                    return "\(selectedCount) of \(visibleCount) selected"
+                }
                 if groupCount > 0 {
                     return "\(bookmarkCount) Bookmarks | \(groupCount) Groups"
                 } else {

@@ -33,6 +33,15 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
     @Published private var overrides: [UUID: Bool] = [:]
     @Published var error: Error?
     @Published private(set) var selectedGroup: Group?
+    /// Rows selected in the workbench (not the sidebar group selection).
+    @Published var selection = WorkbenchSelection()
+    /// Ids awaiting delete confirmation.
+    @Published var pendingDeletion: [UUID]?
+    /// Bookmark ids awaiting "open many" confirmation.
+    @Published var pendingOpen: [UUID]?
+    
+    /// Opening more bookmarks than this at once asks for confirmation.
+    static let openConfirmationThreshold = 10
     
     private var _cancellables = Set<AnyCancellable>()
     fileprivate var indentColorStorage = [Color]()
@@ -86,6 +95,7 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
             .sink(receiveValue: { [weak self] in
                 self?.selectedGroup = $0
                 self?.overrides = [:]
+                self?.selection.clear()
             })
             .store(in: &_cancellables)
 
@@ -146,7 +156,14 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
             return result
         }
         .receive(on: DispatchQueue.main)
-        .sink(receiveValue: { [weak self] in self?.rows = $0 })
+        .sink(receiveValue: { [weak self] rows in
+            guard let self else { return }
+            self.rows = rows
+            // Search / tag filter / collapse / sync: keep only the selected rows still visible.
+            var pruned = self.selection
+            pruned.prune(to: rows.map(\.id))
+            if pruned != self.selection { self.selection = pruned }
+        })
         .store(in: &_cancellables)
 
         $hierarchy
@@ -154,8 +171,53 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
             .sink(receiveValue: { [weak self] _ in
                 self?.indentColorStorage = []
                 self?.overrides = [:]
+                self?.selection.clear()
             })
             .store(in: &_cancellables)
+    }
+    
+    var rowIds: [UUID] { rows.map(\.id) }
+    
+    /// Selected ids in visible order.
+    var selectedIds: [UUID] { selection.ordered(in: rowIds) }
+    
+    /// Where "Add" puts new items: the selected group when exactly one group row is selected, else the sidebar group.
+    var addTarget: UUID? {
+        if let id = selection.single, rows.first(where: { $0.id == id })?.expandable == true {
+            return id
+        }
+        return wrapper.selection
+    }
+    
+    func requestDelete(_ ids: [UUID]? = nil) {
+        let targets = ids ?? selectedIds
+        guard !targets.isEmpty else { return }
+        pendingDeletion = targets
+    }
+    
+    func requestOpen(_ ids: [UUID]? = nil) {
+        let targets = openable(ids ?? selectedIds)
+        guard !targets.isEmpty else { return }
+        if targets.count > Self.openConfirmationThreshold {
+            pendingOpen = targets
+        } else {
+            open(targets)
+        }
+    }
+    
+    func deletionPrompt(_ ids: [UUID]) -> (title: String, message: String) {
+        let top = topmost(ids)
+        let summary = summary(top)
+        let title: String
+        if top.count == 1, let entry = entries.findBy(id: top[0]) {
+            title = "Delete \"\(entry.name)\"?"
+        } else {
+            title = "Delete \(summary.text)?"
+        }
+        let message = summary.hasGroups
+            ? "All bookmarks and sub-groups inside will also get deleted. This action cannot be undone."
+            : "This action cannot be undone."
+        return (title, message)
     }
     
     var title: String {
@@ -197,13 +259,87 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
     }
     
     func delete(_ id: UUID) {
-        guard let entry = entries.findBy(id: id) else { return }
+        delete([id])
+    }
+
+    /// Deletes the entries (and their descendants), saving once.
+    /// Only clears the sidebar selection when the selected sidebar group itself got deleted.
+    func delete(_ ids: [UUID]) {
+        let stored = entries
+        let targets = topmost(ids).compactMap { stored.findBy(id: $0) }
+        guard !targets.isEmpty else { return }
+        let removed = Set(targets.flatMap { entry -> [UUID] in
+            [entry.id] + (entry.container ? entry.descendants(among: stored).map(\.id) : [])
+        })
         do {
-            try housekeeper.delete(entry: entry)
-            wrapper.selection = nil
+            try housekeeper.delete(entries: targets)
+            if let sid = wrapper.selection, removed.contains(sid) {
+                wrapper.selection = nil
+            }
         } catch {
             self.error = error
         }
+    }
+
+    func open(_ ids: [UUID]) {
+        ids.forEach { open($0) }
+    }
+
+    /// Copies bookmark URLs, one per line. Groups / non-copyable entries are skipped.
+    func copy(_ ids: [UUID]) {
+        let values = ids.compactMap { id -> String? in
+            guard let a = entries.findBy(id: id) as? Actionable, a.copyable else { return nil }
+            return a.valueToCopy
+        }
+        guard !values.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(values.joined(separator: "\n"), forType: .string)
+    }
+
+    /// Drops ids whose ancestor is also among `ids`.
+    func topmost(_ ids: [UUID]) -> [UUID] {
+        let stored = entries
+        return WorkbenchSelection.topmost(ids) { stored.findBy(id: $0)?.parentId }
+    }
+
+    /// Ids that `open(_:)` would actually open.
+    func openable(_ ids: [UUID]) -> [UUID] {
+        ids.filter { entries.findBy(id: $0) is Bookmark }
+    }
+
+    /// Ids that `copy(_:)` would actually copy.
+    func copyable(_ ids: [UUID]) -> [UUID] {
+        ids.filter { ((entries.findBy(id: $0) as? Actionable)?.copyable ?? false) }
+    }
+
+    /// What the multi-row context menu offers for the current selection.
+    struct MenuSummary {
+        let targets: [UUID]
+        let openable: [UUID]
+        let copyable: [UUID]
+        let deleteCount: Int
+    }
+
+    /// Computed once per render for the whole list (not per row); nil unless several rows are selected.
+    func menuSummary() -> MenuSummary? {
+        guard selection.count > 1 else { return nil }
+        let targets = selectedIds
+        var byId = [UUID: any Entry]()
+        for entry in entries { byId[entry.id] = entry }
+        let openable = targets.filter { byId[$0] is Bookmark }
+        let copyable = targets.filter { (byId[$0] as? Actionable)?.copyable ?? false }
+        let top = WorkbenchSelection.topmost(targets) { byId[$0]?.parentId }
+        return MenuSummary(targets: targets, openable: openable, copyable: copyable, deleteCount: top.count)
+    }
+
+    /// e.g. "3 bookmarks and 2 groups", after dropping descendants of selected groups.
+    func summary(_ ids: [UUID]) -> (text: String, hasGroups: Bool) {
+        let targets = topmost(ids).compactMap { entries.findBy(id: $0) }
+        let g = targets.filter { $0.container }.count
+        let b = targets.count - g
+        func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+        let parts = [b > 0 ? plural(b, "bookmark") : nil, g > 0 ? plural(g, "group") : nil].compactMap { $0 }
+        return (parts.joined(separator: " and "), g > 0)
     }
     
     func ungroup(_ id: UUID) {
