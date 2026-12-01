@@ -72,43 +72,12 @@ extension CascadeJudge {
     }
     
     func move(_ subjectId: UUID, relativeTo anchorId: UUID, position: DragPosition) {
-        guard let subjectIndex = entries.firstIndex(where: { $0.id == subjectId }),
-              let anchorIndex = entries.firstIndex(where: { $0.id == anchorId }),
-              subjectIndex != anchorIndex else {
-            return
-        }
-        
-        // Get the entry to move
-        var subject = entries[subjectIndex]
-        
-        // Create new array with source removed
-        var copies = entries
-        copies.remove(at: subjectIndex)
-        
-        let anchor = entries[anchorIndex]
-        subject.parentId = anchor.parentId
-        
-        // Calculate new target index (adjusted after removal)
-        var newIndex = copies.firstIndex(where: { $0.id == anchorId }) ?? 0
-        
-        // Adjust based on drop position
-        switch position {
-        case .before:
-            break // by default insert right in front of specified index
-        case .after:
-            newIndex = newIndex + 1
-        case .in:
-            guard anchor.container else { return }
-            newIndex = newIndex + 1
-            subject.parentId = anchorId
-        }
-        
-        // Ensure index is valid
-        newIndex = min(max(0, newIndex), copies.count)
-        
-        // Insert at new position
-        copies.insert(subject, at: newIndex)
-        
-        update(copies)
+        move([subjectId], relativeTo: anchorId, position: position)
+    }
+
+    /// Moves `ids` (in visual order) as one block, with a single write. Does nothing if the move is refused or changes nothing.
+    func move(_ ids: [UUID], relativeTo anchorId: UUID, position: DragPosition) {
+        guard case .moved(let result) = BlockMove.apply(ids, anchor: anchorId, position: position, in: entries) else { return }
+        update(result)
     }
 }

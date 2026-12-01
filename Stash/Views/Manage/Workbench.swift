@@ -102,6 +102,8 @@ fileprivate extension ManageView.Workbench {
     private struct Sheet: View {
         @EnvironmentObject var viewModel: WorkbenchViewModel
         @State private var drag: WorkbenchViewModel.Row?
+        /// Ids being dragged, in visual order (topmost only). More than one for a multi-row drag.
+        @State private var dragIds: [UUID] = []
         @State private var width1: CGFloat = Constant.initialWidth1
         @State private var width2: CGFloat = Constant.initialWidth2
         @State private var width3: CGFloat = Constant.initialWidth3
@@ -140,6 +142,7 @@ fileprivate extension ManageView.Workbench {
                                                 index: index,
                                                 row: row,
                                                 drag: $drag,
+                                                dragIds: $dragIds,
                                                 isSelected: viewModel.selection.contains(row.id),
                                                 listActive: listActive,
                                                 menuSummary: menuSummary,
@@ -152,7 +155,9 @@ fileprivate extension ManageView.Workbench {
                                                 totalWidth: max(totalWidth, gproxy.size.width),
                                                 search: viewModel.search,
                                                 onDrop: { id, subjectId, position in
-                                                    viewModel.move(subjectId, relativeTo: id, position: position)
+                                                    let ids = dragIds.count > 1 ? dragIds : [subjectId]
+                                                    viewModel.move(ids, relativeTo: id, position: position)
+                                                    dragIds = []
                                                     
                                                     Task { @MainActor in
                                                         try? await Task.sleep(for: .milliseconds(250))
@@ -397,6 +402,7 @@ fileprivate extension ManageView.Workbench {
         let index: Int
         let row: WorkbenchViewModel.Row
         @Binding var drag: WorkbenchViewModel.Row?
+        @Binding var dragIds: [UUID]
         let isSelected: Bool
         let listActive: Bool
         /// Shared multi-selection menu data; nil unless several rows are selected.
@@ -507,13 +513,29 @@ fileprivate extension ManageView.Workbench {
             }
             .onDrag {
                 drag = row
+                if let multiMenu {
+                    // Dragging part of a multi-selection drags the whole selection.
+                    dragIds = viewModel.topmost(multiMenu.targets)
+                } else {
+                    // Finder: dragging an unselected row selects just that row.
+                    if !isSelected { viewModel.selection.click(row.id) }
+                    dragIds = [row.id]
+                }
                 return NSItemProvider(object: row.id.uuidString as NSString)
             } preview: {
                 HStack(spacing: 8) {
-                    ViewHelper.icon(row.icon, side: 16)
-                    Text(row.title)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.primary)
+                    if let multiMenu {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 14))
+                        Text(viewModel.summary(multiMenu.targets).text)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                    } else {
+                        ViewHelper.icon(row.icon, side: 16)
+                        Text(row.title)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -622,6 +644,12 @@ fileprivate extension ManageView.Workbench {
         
         private func _propose(_ position: DragPosition?) -> DropProposal? {
             guard let position = position, let drag = drag else { return nil }
+            
+            if dragIds.count > 1 {
+                // Multi-row: refuse the whole drop if any dragged item would land on itself or in its own subtree.
+                let valid = BlockMove.isValid(dragIds, anchor: row.id, position: position, in: viewModel.entries)
+                return DropProposal(operation: valid ? .move : .forbidden)
+            }
             
             switch cascade(row.id, drag.id) {
             case .none:
