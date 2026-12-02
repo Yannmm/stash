@@ -38,7 +38,12 @@ extension ManageView.Workbench {
             return HStack(spacing: 4) {
                 ForEach(Array(visible.enumerated()), id: \.offset) { index, segment in
                     if index > 0 {
-                        Text("›").foregroundStyle(.tertiary)
+//                        Text("›").foregroundStyle(.tertiary)
+                        Image(systemName: "arrowtriangle.forward.fill")
+                            .resizable()
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 8, height: 8)
+                            .padding(.horizontal, 4)
                     }
                     if let segment {
                         let isLast = index == visible.count - 1
