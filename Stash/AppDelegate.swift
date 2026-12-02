@@ -130,8 +130,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                       settingsViewModel.$collapseHistory,
                                       NSApp.publisher(for: \.effectiveAppearance)),
             settingsViewModel.$synchronizerStatus)
+        // Coalesce launch bursts and rebuild in emission order, a per-emission Task let a stale snapshot land last, see #52.
+        .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
         .sink { [weak self] tuple4, status in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.statusItem?.menu = self?.generateMenu(from: tuple4.0, history: tuple4.1, collapseHistory: tuple4.2, syncStatus: status)
             }
         }

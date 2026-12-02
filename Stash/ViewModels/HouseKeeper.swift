@@ -140,10 +140,9 @@ extension Housekeeper {
         let dominator = Dominator()
         let data = try dominator.decompose(html)
         
-        let anyEntries = try JSONDecoder().decode([AnyEntry].self, from: data)
+        let entries = try JSONDecoder().decode([AnyEntry].self, from: data).asEntries
         
-        self.storedEntries = anyEntries.asEntries
-        
+        var recents: [(Bookmark, String)]?
         if let data = Pref.value(for: Pref.Key.recentEntries),
            let keys = Pref.value(for: Pref.Key.recentKeys) {
             let anyEntries = try JSONDecoder().decode([AnyEntry].self, from: data)
@@ -155,10 +154,15 @@ extension Housekeeper {
                     collector.append((bookmark, keys[index]))
                 }
             }
-            self.recentEntries = collector
+            recents = collector
         }
         
-        try migrate3_0()
+        // Publish on main so main-thread subscribers (the status bar menu) see changes in order, see #52.
+        try await MainActor.run {
+            self.storedEntries = entries
+            if let recents { self.recentEntries = recents }
+            try migrate3_0()
+        }
     }
 }
 
