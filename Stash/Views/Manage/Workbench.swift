@@ -119,7 +119,7 @@ fileprivate extension ManageView.Workbench {
         }
         
         var body: some View {
-            ZStack {
+            VStack(spacing: 0) {
                 GeometryReader { gproxy in
                     ScrollViewReader { sproxy in
                         ScrollView([.vertical, .horizontal]) {
@@ -262,18 +262,21 @@ fileprivate extension ManageView.Workbench {
                         }
                     }
                 }
-                
-                .background(Color(NSColor.controlBackgroundColor))
+
+                Divider()
+                TraceBar(segments: viewModel.traceSegments,
+                            onSelect: { viewModel.selectTraceSegment($0) })
+            }
+            .background(Color(NSColor.controlBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(
                     RoundedRectangle(cornerRadius: 4)
                         .stroke(Color.gray.opacity(0.25), lineWidth: 0.5)
                 )
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
-            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
         }
-        
+
         private func _indicator1() -> some View {
             Rectangle()
                 .fill(Color.accentColor)

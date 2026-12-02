@@ -189,6 +189,32 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
         return wrapper.selection
     }
     
+    /// Path bar: the single selected row's absolute path, else the sidebar group's path.
+    var traceSegments: [TraceSegment] {        
+        let id = selection.single ?? wrapper.selection
+        
+        var byId = [UUID: any Entry]()
+        for entry in entries { byId[entry.id] = entry }
+
+        var chain = [TraceSegment]()
+        var visited = Set<UUID>()
+        var next = id
+        // `visited` guards against a corrupted parent cycle.
+        while let current = next, let entry = byId[current], visited.insert(current).inserted {
+            chain.append(TraceSegment(id: entry.id, title: entry.name, hint: entry.name, icon: entry.icon, container: entry.container))
+            next = entry.parentId
+        }
+        let root = TraceSegment(id: nil, title: nil, hint: "root", icon: .system("infinity"), container: true)
+        return [root] + chain.reversed()
+    }
+
+    /// Selects a path bar segment's group in the sidebar. Search and tag filter are left as they are.
+    func selectTraceSegment(_ segment: TraceSegment) {
+        guard segment.container else { return }
+        wrapper.selection = segment.id
+        wrapper.reveal = segment.id
+    }
+
     func requestDelete(_ ids: [UUID]? = nil) {
         let targets = ids ?? selectedIds
         guard !targets.isEmpty else { return }
@@ -440,6 +466,19 @@ extension WorkbenchViewModel {
         }
     }
 }
+
+/// Finder-style path shown at the bottom of the workbench.
+extension WorkbenchViewModel {
+    struct TraceSegment {
+        /// nil for the root.
+        let id: UUID?
+        let title: String?
+        let hint: String
+        let icon: Icon
+        let container: Bool
+    }
+}
+
 
 extension WorkbenchViewModel {
     enum Hierarchy {
