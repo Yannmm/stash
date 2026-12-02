@@ -441,26 +441,15 @@ fileprivate extension ManageView.Workbench {
                     .frame(width: Constant.resizerWidth)
                 
                 // Description column
-                DescriptionCell(text: row.description, search: search)
+                CondensedText(text: row.description, search: search, color: .secondary)
                     .frame(width: width2, alignment: .leading)
                 
                 Spacer()
                     .frame(width: Constant.resizerWidth)
                 
-                Text((row.tags ?? []).joined(separator: ", ").emphasize(search) { attr in
-                    attr.foregroundColor = .secondary
-                    attr.font = .system(size: 14, weight: .medium)
-                } highlightStyle: { attr, range in
-                    attr[range].foregroundColor = .theme
-                    attr[range].font = .system(size: 14, weight: .bold)
-                })
-                
                 // Tags column
-                //                    .font(.system(size: 14, weight: .medium))
-                //                    .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                CondensedText(text: (row.tags ?? []).joined(separator: ", "), search: search, color: .secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: height)
             .frame(width: totalWidth, alignment: .leading)
@@ -717,17 +706,7 @@ fileprivate extension ManageView.Workbench {
                             guard row.expandable else { return }
                             onToggle(row.id)
                         }
-                    Text(row.title.emphasize(search) { attr in
-                        attr.foregroundColor = .primary
-                        attr.font = .system(size: 14, weight: .medium)
-                    } highlightStyle: { attr, range in
-                        attr[range].foregroundColor = .theme
-                        attr[range].font = .system(size: 14, weight: .bold)
-                    })
-                    //                        .font(.system(size: 14, weight: .medium))
-                    //                        .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    CondensedText(text: row.title, search: search, color: .primary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -739,9 +718,11 @@ fileprivate extension ManageView.Workbench {
 fileprivate extension ManageView.Workbench {
     /// While searching, shows the longest condensation of the text (matches kept, the rest
     /// elided with "...") that fits the column, re-chosen whenever the column width changes.
-    private struct DescriptionCell: View {
+    /// Without a search it's the plain text, tail-truncated to the column.
+    private struct CondensedText: View {
         let text: String
         let search: String
+        let color: Color
 
         var body: some View {
             let candidates = text.condensations(matching: search)
@@ -754,7 +735,7 @@ fileprivate extension ManageView.Workbench {
 
         private func _text(_ string: String) -> some View {
             Text(string.emphasize(search) { attr in
-                attr.foregroundColor = .secondary
+                attr.foregroundColor = color
                 attr.font = .system(size: 14, weight: .medium)
             } highlightStyle: { attr, range in
                 attr[range].foregroundColor = .theme
