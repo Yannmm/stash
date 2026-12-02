@@ -386,7 +386,8 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
     private func _info(_ query: String, _ entry: any Entry, _ entries: [any Entry], _ hierarchy: Hierarchy, _ overrides: [UUID: Bool]) -> (String, String?, Bool, Bool, EntryType, Icon) {
         switch entry {
         case let b as Bookmark:
-            let path = query.count > 0 ? b.url.absoluteString.condense(matching: query) : (b.url.host() ?? b.url.absoluteString)
+            // Full URL while searching; the cell condenses it around matches to fit its width.
+            let path = query.count > 0 ? b.url.absoluteString : (b.url.host() ?? b.url.absoluteString)
             return (path, b.url.absoluteString, false, path.range(of: query, options: .caseInsensitive) != nil, .bookmark, b.icon)
         case let g as Group:
             let children = g.children(among: entries)

@@ -112,3 +112,29 @@ extension String {
         return result
     }
 }
+
+extension String {
+    /// Progressively shorter versions of the string around `search` matches, longest first,
+    /// starting with the string itself. Lets a view pick whichever fits the space it has
+    /// (e.g. with `ViewThatFits`) instead of baking one length in.
+    func condensations(matching search: String) -> [String] {
+        guard !search.isEmpty else { return [self] }
+        let levels: [(leading: Int, trailing: Int, context: Int)] = [
+            (40, 20, 10),
+            (20, 10, 5),
+            (12, 6, 3),
+            (6, 0, 2),
+        ]
+        var result = [self]
+        for level in levels {
+            let condensed = condense(matching: search,
+                                     leading: level.leading,
+                                     trailing: level.trailing,
+                                     context: level.context)
+            if condensed.count < result.last!.count {
+                result.append(condensed)
+            }
+        }
+        return result
+    }
+}

@@ -441,18 +441,8 @@ fileprivate extension ManageView.Workbench {
                     .frame(width: Constant.resizerWidth)
                 
                 // Description column
-                Text(row.description.emphasize(search) { attr in
-                    attr.foregroundColor = .secondary
-                    attr.font = .system(size: 14, weight: .medium)
-                } highlightStyle: { attr, range in
-                    attr[range].foregroundColor = .theme
-                    attr[range].font = .system(size: 14, weight: .bold)
-                })
-                //                    .font(.system(size: 14, weight: .medium))
-                //                    .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(width: width2, alignment: .leading)
+                DescriptionCell(text: row.description, search: search)
+                    .frame(width: width2, alignment: .leading)
                 
                 Spacer()
                     .frame(width: Constant.resizerWidth)
@@ -742,6 +732,36 @@ fileprivate extension ManageView.Workbench {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, Constant.leading1)
+        }
+    }
+}
+
+fileprivate extension ManageView.Workbench {
+    /// While searching, shows the longest condensation of the text (matches kept, the rest
+    /// elided with "...") that fits the column, re-chosen whenever the column width changes.
+    private struct DescriptionCell: View {
+        let text: String
+        let search: String
+
+        var body: some View {
+            let candidates = text.condensations(matching: search)
+            ViewThatFits(in: .horizontal) {
+                ForEach(candidates.indices, id: \.self) { index in
+                    _text(candidates[index])
+                }
+            }
+        }
+
+        private func _text(_ string: String) -> some View {
+            Text(string.emphasize(search) { attr in
+                attr.foregroundColor = .secondary
+                attr.font = .system(size: 14, weight: .medium)
+            } highlightStyle: { attr, range in
+                attr[range].foregroundColor = .theme
+                attr[range].font = .system(size: 14, weight: .bold)
+            })
+            .lineLimit(1)
+            .truncationMode(.tail)
         }
     }
 }
