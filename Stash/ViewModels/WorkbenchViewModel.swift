@@ -176,6 +176,11 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
             .store(in: &_cancellables)
     }
     
+    /// Search text or a hashtag filter hides rows. Reordering is refused then: visible neighbours may not be real neighbours.
+    var filtering: Bool {
+        !search.trim().isEmpty || !(hashtagFilter ?? "").isEmpty
+    }
+
     var rowIds: [UUID] { rows.map(\.id) }
     
     /// Selected ids in visible order.

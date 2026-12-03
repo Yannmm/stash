@@ -156,8 +156,13 @@ fileprivate extension ManageView.Workbench {
                                                 search: viewModel.search,
                                                 onDrop: { id, subjectId, position in
                                                     let ids = dragIds.count > 1 ? dragIds : [subjectId]
-                                                    viewModel.move(ids, relativeTo: id, position: position)
                                                     dragIds = []
+                                                    // #49: `_propose` already forbids this; guard in case AppKit still delivers the drop.
+                                                    guard !viewModel.filtering else {
+                                                        dragTarget = nil
+                                                        return
+                                                    }
+                                                    viewModel.move(ids, relativeTo: id, position: position)
                                                     
                                                     Task { @MainActor in
                                                         try? await Task.sleep(for: .milliseconds(250))
@@ -626,7 +631,12 @@ fileprivate extension ManageView.Workbench {
         
         private func _propose(_ position: DragPosition?) -> DropProposal? {
             guard let position = position, let drag = drag else { return nil }
-            
+
+            // #49: hidden rows sit between visible ones, so no drop is predictable while filtered.
+            if viewModel.filtering {
+                return DropProposal(operation: .forbidden)
+            }
+
             if dragIds.count > 1 {
                 // Multi-row: refuse the whole drop if any dragged item would land on itself or in its own subtree.
                 let valid = BlockMove.isValid(dragIds, anchor: row.id, position: position, in: viewModel.entries)
