@@ -256,9 +256,11 @@ final class SyncHarness {
             localProvider: local,
             history: history
         )
-        sync.description
-            .sink { [descriptions] attr in
-                descriptions.mutate { $0.append(attr.map { String($0.characters) } ?? "") }
+        sync.status
+            .sink { [descriptions] status in
+                // Same rendering as the settings view, so assertions match what users read.
+                let text = status.description.map { String($0.characters) } ?? ""
+                descriptions.mutate { $0.append(text) }
             }
             .store(in: &cancellables)
         sync.onChange

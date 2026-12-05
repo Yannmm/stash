@@ -54,10 +54,18 @@ class Housekeeper: ObservableObject {
     }
     
     func delete(entry: any Entry) throws {
-        var ids = Set([entry.id])
-        if entry.container {
-            let allDescendants = entry.descendants(among: storedEntries)
-            ids.formUnion(allDescendants.map(\.id))
+        try delete(entries: [entry])
+    }
+
+    /// Deletes the entries and all their descendants, saving once.
+    func delete(entries: [any Entry]) throws {
+        guard !entries.isEmpty else { return }
+        var ids = Set<UUID>()
+        for entry in entries {
+            ids.insert(entry.id)
+            if entry.container {
+                ids.formUnion(entry.descendants(among: storedEntries).map(\.id))
+            }
         }
         recentEntries.removeAll { ids.contains($0.0.id) }
         storedEntries.removeAll { ids.contains($0.id) }
@@ -132,10 +140,9 @@ extension Housekeeper {
         let dominator = Dominator()
         let data = try dominator.decompose(html)
         
-        let anyEntries = try JSONDecoder().decode([AnyEntry].self, from: data)
+        let entries = try JSONDecoder().decode([AnyEntry].self, from: data).asEntries
         
-        self.storedEntries = anyEntries.asEntries
-        
+        var recents: [(Bookmark, String)]?
         if let data = Pref.value(for: Pref.Key.recentEntries),
            let keys = Pref.value(for: Pref.Key.recentKeys) {
             let anyEntries = try JSONDecoder().decode([AnyEntry].self, from: data)
@@ -147,10 +154,15 @@ extension Housekeeper {
                     collector.append((bookmark, keys[index]))
                 }
             }
-            self.recentEntries = collector
+            recents = collector
         }
         
-        try migrate3_0()
+        // Publish on main so main-thread subscribers (the status bar menu) see changes in order, see #52.
+        try await MainActor.run {
+            self.storedEntries = entries
+            if let recents { self.recentEntries = recents }
+            try migrate3_0()
+        }
     }
 }
 

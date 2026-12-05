@@ -403,5 +403,33 @@ extension Synchronizer {
         var symbol: String {
             failed ? "xmark.icloud.fill" : "arrow.clockwise.icloud.fill"
         }
+        
+        /// Full status with its readiness, error detail and action links, nil when there is nothing to say.
+        var description: AttributedString? {
+            var attr = AttributedString()
+            switch readiness {
+            case .success(let readiness):
+                attr += readiness.describe()
+            case .failure(let error):
+                var eAttr = AttributedString(error.localizedDescription)
+                eAttr.foregroundColor = .secondary
+                attr += AttributedString("🚫 \(approach.description) is not ready due to error: ") + eAttr
+            case nil:
+                break
+            }
+            if let error = error {
+                var eAttr = AttributedString("\n\n⚠️ An erro happened while \"\(error.0)\":\n")
+                eAttr += AttributedString(error.1.localizedDescription)
+                eAttr.foregroundColor = .secondary
+                attr += eAttr
+            }
+            if failed, retryable {
+                var rAttr = AttributedString(" Retry")
+                rAttr.foregroundColor = Color(nsColor: .linkColor)
+                rAttr.link = Synchronizer.Link.retry.url
+                attr += rAttr
+            }
+            return attr.characters.isEmpty ? nil : attr
+        }
     }
 }
