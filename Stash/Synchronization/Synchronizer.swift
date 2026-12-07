@@ -224,16 +224,11 @@ class Synchronizer {
                              sidecar: sidecar)
                 return
             }
+            let context = "send sidecar & document to \(option)"
             do {
-                guard let document = try await _localDocument() else {
-                    throw SyncError.fileNotFound(FileName.document)
-                }
-                try await r.send(document: document, sidecar: sidecar)
-                _history.log(context: "send sidecar & document to \(option)",
-                             outcome: .success,
-                             sidecar: sidecar)
+                try await push(provider: r, sidecar: sidecar, context: context)
             } catch {
-                _error.send(("send sidecar & document to \(option)", error))
+                _error.send((context, error))
             }
         }
     }
@@ -290,20 +285,9 @@ class Synchronizer {
     @discardableResult
     private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
         func _push(sidecar: Sidecar) async throws {
-            guard let d = try await _localDocument(), d.count > 0 else {
-                _history.log(
-                    context: "push to \(option)",
-                    outcome: .skip(reason: "local document is empty"),
-                    sidecar: sidecar)
-                return
-            }
-            try await provider.send(document: d, sidecar: sidecar)
-            _history.log(
-                context: "push to \(option)",
-                outcome: .success,
-                sidecar: sidecar)
+            try await push(provider: provider, sidecar: sidecar, context: "push to \(option)")
         }
-        
+
         func _pull(sidecar: Sidecar) async throws {
             guard let d = try await _remoteDocument(provider) else {
                 throw SyncError.fileNotFound(FileName.document)
@@ -355,6 +339,22 @@ class Synchronizer {
         }
     }
     
+    /// Pushes the local document with `sidecar` to `provider`, logging under `context`. Skips if the local document is missing or empty.
+    private func push(provider: any RemoteProvider, sidecar: Sidecar, context: String) async throws {
+        guard let d = try await _localDocument(), d.count > 0 else {
+            _history.log(
+                context: context,
+                outcome: .skip(reason: "local document is empty"),
+                sidecar: sidecar)
+            return
+        }
+        try await provider.send(document: d, sidecar: sidecar)
+        _history.log(
+            context: context,
+            outcome: .success,
+            sidecar: sidecar)
+    }
+
     private func _localSidecar() async throws -> Sidecar? {
         do {
             return try await local.sidecar()
