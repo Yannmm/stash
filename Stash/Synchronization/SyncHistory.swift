@@ -115,19 +115,21 @@ extension Synchronizer.History {
         let id: UUID
         /// When the operation ran on this Mac
         let occurredAt: Date
-        /// When the latest failure of a collapsed run ran, equal to `occurredAt` otherwise
+        /// When the latest entry of a collapsed run ran, equal to `occurredAt` otherwise
         var lastOccurredAt: Date
-        /// Number of collapsed identical failures, 1 for a single operation
+        /// Number of collapsed identical entries, 1 for a single operation
         var counter: Int
         let context: String
         let outcome: Outcome
         /// Latest sidecar
         let sidecar: Version?
         
-        /// Whether `other` repeats this failure, so they collapse into one row.
+        /// Whether `other` repeats this entry, so they collapse into one row:
+        /// same context and outcome, and for non-failures also the same sidecar version.
         func collapses(_ other: Record) -> Bool {
-            guard case .failure(let m1) = outcome, case .failure(let m2) = other.outcome else { return false }
-            return context == other.context && m1 == m2
+            guard context == other.context, outcome == other.outcome else { return false }
+            // Failures are reported without a sidecar, a repeated success or skip must be about the same version
+            return outcome.failed || sidecar == other.sidecar
         }
     }
 }
