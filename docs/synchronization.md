@@ -59,7 +59,7 @@ matching document to be in place.
 | `OAuthProvider` | `OAuthProvider.swift` | Base class for Dropbox and Baidu Pan: auth readiness, OAuth redirect and network observation, polling lifecycle, sidecar/document paths. Subclasses only implement auth and raw `download`/`upload`. |
 | `Polling` | `Polling.swift` | Mixin for remotes without push notifications (Dropbox, Baidu Pan). |
 | `Lane` | `Lane.swift` | Serial async queue so sync operations never interleave. |
-| `History` | `SyncHistory.swift` | Append-only audit log (last 100 entries) at `sync_history.json`. |
+| `History` | `SyncHistory.swift` | Per-device log of sync operations at `sync_history.json`, kept 10 days, shown in the Sync History window (#43). |
 | `ProviderReadiness` | `Readiness.swift` | Per-provider "can I sync now" state (auth, reachability) plus its UI description. |
 | `SyncError` | `SyncError.swift` | Errors. `fileNotFound` is special: callers treat it as "absent", not as failure. |
 
@@ -94,8 +94,11 @@ Guards:
 - **Pull** with a remote sidecar but no remote document raises `SyncError.fileNotFound` — that is an
   abnormal remote state and is surfaced to the user.
 
-Successful transfers are logged to `History` as `push_to_<option>` / `download_from_<option>`. Errors are
-sent to the status line as `reconcile: <description>`.
+Each push/pull is logged to `History` with its kind, trigger (`save` / `readiness` / `remoteChange`), provider
+and outcome (success, skipped for an empty document, or failed). Every `save(document:)` logs one `save` entry
+(`provider: local` without a remote). Fetch failures (`strayError`, and the readiness compare) are logged as `fetch`.
+No-op reconciles and readiness changes are not logged. Consecutive identical failures collapse into one entry with
+a count. Errors are also sent to the status line as `reconcile: <description>`.
 
 `reconcile` takes the `provider` explicitly instead of reading the current approach, so if the user
 switches backend mid-operation, the sidecar and the document always come from the same provider.

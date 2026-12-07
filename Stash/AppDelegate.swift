@@ -41,6 +41,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private var window2: NSWindow?
     
+    private var historyWindow: NSWindow?
+    
+    private var historyViewModel: HistoryViewModel!
+    
     private let manageWrapper = GroupSelectionWrapper()
     
     private func initialize() {
@@ -77,6 +81,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             onTapsynchronizerDescriptionLink: { link in
                 synchronizer.perform(link)
             })
+        
+        self.historyViewModel = HistoryViewModel(history: synchronizer.history, onClear: {
+            synchronizer.clearHistory()
+        })
         
         synchronizer.status.sink { status in
             Task { @MainActor in
@@ -127,14 +135,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Publishers.CombineLatest(
             Publishers.CombineLatest4(housekeeper.$storedEntries,
                                       housekeeper.$recentEntries,
-                                      settingsViewModel.$collapseHistory,
+                                      settingsViewModel.$collapseRecentlyVisited,
                                       NSApp.publisher(for: \.effectiveAppearance)),
             settingsViewModel.$synchronizerStatus)
         // Coalesce launch bursts and rebuild in emission order, a per-emission Task let a stale snapshot land last, see #52.
         .debounce(for: .milliseconds(50), scheduler: DispatchQueue.main)
         .sink { [weak self] tuple4, status in
             MainActor.assumeIsolated {
-                self?.statusItem?.menu = self?.generateMenu(from: tuple4.0, history: tuple4.1, collapseHistory: tuple4.2, syncStatus: status)
+                self?.statusItem?.menu = self?.generateMenu(from: tuple4.0, recentlyVisited: tuple4.1, collapseRecentlyVisited: tuple4.2, syncStatus: status)
             }
         }
         .store(in: &cancellables)
@@ -189,7 +197,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     private func setupWindow1() {
-        let hostingView = NSHostingView(rootView: SettingsView(viewModel: self.settingsViewModel, updateChcker: self.updateChecker))
+        let hostingView = NSHostingView(rootView: SettingsView(
+            viewModel: self.settingsViewModel,
+            updateChcker: self.updateChecker,
+            onShowHistory: { [weak self] in self?.history() }
+        ))
         
         window1 = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: hostingView.fittingSize.width, height: hostingView.fittingSize.height),
@@ -242,6 +254,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         toolbar.isVisible = true
         
         window2?.toolbar = toolbar
+    }
+    
+    private func setupHistoryWindow() {
+        let hostingView = NSHostingView(rootView: HistoryTimeline(viewModel: self.historyViewModel))
+        
+        historyWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        historyWindow?.title = "Sync History"
+        historyWindow?.isReleasedWhenClosed = false
+        historyWindow?.center()
+        historyWindow?.contentView = hostingView
+        historyWindow?.minSize = NSSize(width: 480, height: 360)
+    }
+    
+    @objc func history() {
+        if historyWindow == nil {
+            setupHistoryWindow()
+            observeWindowClose(historyWindow)
+        }
+        guard let window = historyWindow else { return }
+        _openWindow(window)
     }
     
     @objc func settings() {
@@ -307,8 +344,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Check visibility excluding the window that's closing
         let settingsVisible = (window1 != nil && window1 !== closingWindow && window1!.isVisible)
         let collectionVisible = (window2 != nil && window2 !== closingWindow && window2!.isVisible)
+        let historyVisible = (historyWindow != nil && historyWindow !== closingWindow && historyWindow!.isVisible)
         
-        if !settingsVisible && !collectionVisible {
+        if !settingsVisible && !collectionVisible && !historyVisible {
             NSApp.setActivationPolicy(.accessory)
         }
     }

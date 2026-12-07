@@ -12,7 +12,7 @@ import CombineExt
 import SwiftUI
 
 class SettingsViewModel: ObservableObject {
-    @Published var collapseHistory: Bool
+    @Published var collapseRecentlyVisited: Bool
     @Published var launchOnLogin: Bool
     @Published var showDockIcon: Bool
     @Published var importFromFile: URL?
@@ -78,7 +78,7 @@ class SettingsViewModel: ObservableObject {
         self.onApproachChange = onApproachChange
         self.onTapsynchronizerDescriptionLink = onTapsynchronizerDescriptionLink
         
-        collapseHistory = Pref.value(for: Pref.Key.collapseHistory) ?? false
+        collapseRecentlyVisited = Pref.value(for: Pref.Key.collapseRecentlyVisited) ?? false
         launchOnLogin = RocketLauncher.shared.enabled
         showDockIcon = Pref.value(for: Pref.Key.showDockIcon) ?? false
         synchronizerApproach = provider
@@ -99,10 +99,10 @@ class SettingsViewModel: ObservableObject {
     }
     
     private func bind() {
-        $collapseHistory
+        $collapseRecentlyVisited
             .dropFirst()
             .sink {
-                Pref.save(for: Pref.Key.collapseHistory, value: $0)
+                Pref.save(for: Pref.Key.collapseRecentlyVisited, value: $0)
             }
             .store(in: &cancellables)
         

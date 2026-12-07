@@ -44,7 +44,10 @@ class Synchronizer {
     
     private let local: LocalProvider
     
-    private let history: History
+    private let _history: History
+    
+    /// Local sync history, oldest first. Emits on the sync lane, not main.
+    var history: AnyPublisher<[History.Record], Never> { _history.publisher }
     
     private let lane = Lane()
     
@@ -54,7 +57,7 @@ class Synchronizer {
     }
     
     init(approach: Option, remoteProviders: [Option: any RemoteProvider], localProvider: LocalProvider, history: History = History()) {
-        self.history = history
+        self._history = history
         self._approach = CurrentValueSubject<Option, Never>(approach)
         self.remoteProviders = remoteProviders
         self.providers = remoteProviders.mapValues { $0 as any Provider }
@@ -115,8 +118,19 @@ class Synchronizer {
                 return error
             })
             .switchToLatest()
-            .sink { x in
+            .sink { [weak self] x in
+                guard let self else { return }
                 self._error.send(x)
+                // Remote sidecar reads by polling or monitoring
+                if let (context, error) = x {
+                    let option = self._approach.value
+                    self.lane.enqueue {
+                        self._history.log(kind: .fetch,
+                                          trigger: .remoteChange,
+                                          provider: option,
+                                          outcome: .failure(context: context, message: error.localizedDescription))
+                    }
+                }
             }
             .store(in: &cancellables)
         
@@ -133,12 +147,20 @@ class Synchronizer {
             }
             .sink { [weak self] _ in
                 guard let self, let r = self.remote else { return }
+                let option = self._approach.value
                 self.lane.enqueue {
+                    let remoteSidecar: Sidecar?
                     do {
-                        await self.reconcile(provider: r, remote: try await self._remoteSidecar(r))
+                        remoteSidecar = try await self._remoteSidecar(r)
                     } catch {
                         self._error.send(("compare", error))
+                        self._history.log(kind: .fetch,
+                                          trigger: .readiness,
+                                          provider: option,
+                                          outcome: .failure(context: "compare", message: error.localizedDescription))
+                        return
                     }
+                    await self.reconcile(option, provider: r, remote: remoteSidecar, trigger: .readiness)
                 }
             }
             .store(in: &cancellables)
@@ -152,19 +174,19 @@ class Synchronizer {
         
         _approach
             .removeDuplicates()
-            .map { [weak self] option -> AnyPublisher<(any RemoteProvider, Sidecar?), Never> in
+            .map { [weak self] option -> AnyPublisher<(Option, any RemoteProvider, Sidecar?), Never> in
                 guard let p = self?.remoteProviders[option] else {
                     return Empty().eraseToAnyPublisher()
                 }
-                return p.onArrive.map { (p, $0) }.eraseToAnyPublisher()
+                return p.onArrive.map { (option, p, $0) }.eraseToAnyPublisher()
             }
             .switchToLatest()
-            .sink { [weak self] provider, remoteSidecar in
+            .sink { [weak self] option, provider, remoteSidecar in
                 guard let self else { return }
                 // Drop ticks while a reconcile is pending, the next tick retries
                 self.lane.enqueue(droppable: true) {
                     // A healthy tick means sync has recovered, so drop the stale error
-                    if await self.reconcile(provider: provider, remote: remoteSidecar), self._error.value != nil {
+                    if await self.reconcile(option, provider: provider, remote: remoteSidecar, trigger: .remoteChange), self._error.value != nil {
                         self._error.send(nil)
                     }
                 }
@@ -194,20 +216,44 @@ class Synchronizer {
     
     func save(document html: String) {
         lane.enqueue { [self] in
+            let option = _approach.value
+            let sidecar: Sidecar
             do {
-                let sidecar = try local.write(html: html)
-                history.log(action: "local_edit", sidecar: sidecar)
-                guard let r = remote else {
-                    history.log(action: "[save] remote not available do nothing", sidecar: sidecar)
-                    return
-                }
+                sidecar = try local.write(html: html)
+            } catch {
+                _error.send(("save", error))
+                _history.log(kind: .save,
+                             trigger: .save,
+                             provider: .local,
+                             outcome: .failure(context: "save", message: error.localizedDescription))
+                return
+            }
+            // Local write and direct push are one entry
+            guard let r = remote else {
+                _history.log(kind: .save,
+                             trigger: .save,
+                             provider: .local,
+                             outcome: .success,
+                             sidecar: sidecar)
+                return
+            }
+            do {
                 guard let document = try await _localDocument() else {
                     throw SyncError.fileNotFound(FileName.document)
                 }
                 try await r.send(document: document, sidecar: sidecar)
-                history.log(action: "push_to_\(_approach.value.rawValue)", sidecar: sidecar)
+                _history.log(kind: .save,
+                             trigger: .save,
+                             provider: option,
+                             outcome: .success,
+                             sidecar: sidecar)
             } catch {
-                _error.send((#function, error))
+                _error.send(("save", error))
+                _history.log(kind: .save,
+                             trigger: .save,
+                             provider: option,
+                             outcome: .failure(context: "save", message: error.localizedDescription),
+                             sidecar: sidecar)
             }
         }
     }
@@ -221,6 +267,11 @@ class Synchronizer {
             // Act on the readiness the user is looking at, a stale link is ignored by it
             try? _status.value?.readiness?.get().action(link)
         }
+    }
+    
+    /// Removes all sync history on this Mac.
+    func clearHistory() {
+        lane.enqueue { [self] in _history.clear() }
     }
     
     /// Restarts the current remote provider: re-checks readiness, which triggers a fresh reconcile when ready.
@@ -254,31 +305,42 @@ class Synchronizer {
     
     // MARK: - Private
     
-    /// Reconciles local with `remoteSidecar` of `provider` by timestamp, last writer wins.
-    /// Returns false if it failed, the error is already reported.
+    /// Reconciles local with `remoteSidecar` of `provider` (registered as `option`) by timestamp, last writer wins.
+    /// Logs a push or pull to history, a no-op isn't logged. Returns false if it failed, the error is already reported.
     @discardableResult
-    private func reconcile(provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
-        let name = _approach.value.rawValue
+    private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?, trigger: History.Record.Trigger) async -> Bool {
+        // The operation under way, so a failure is logged against it
+        var attempt: (History.Record.Kind, Sidecar)?
+        
+        func log(_ kind: History.Record.Kind, _ outcome: History.Record.Outcome, _ sidecar: Sidecar) {
+            _history.log(kind: kind,
+                         trigger: trigger,
+                         provider: option,
+                         outcome: outcome,
+                         sidecar: sidecar)
+        }
         
         func _push(sidecar: Sidecar) async throws {
+            attempt = (.push, sidecar)
             guard let d = try await _localDocument(), d.count > 0 else {
-                history.log(action: "skip push_to_\(name) for empty document", sidecar: sidecar)
+                log(.push, .skip(reason: .emptyDocument), sidecar)
                 return
             }
             try await provider.send(document: d, sidecar: sidecar)
-            history.log(action: "push_to_\(name)", sidecar: sidecar)
+            log(.push, .success, sidecar)
         }
         
         func _pull(sidecar: Sidecar) async throws {
+            attempt = (.pull, sidecar)
             guard let d = try await _remoteDocument(provider) else {
                 throw SyncError.fileNotFound(FileName.document)
             }
             guard d.count > 0 else {
-                history.log(action: "skip download_from_\(name) for empty document", sidecar: sidecar)
+                log(.pull, .skip(reason: .emptyDocument), sidecar)
                 return
             }
             try await local.copy(document: d, sidecar: sidecar)
-            history.log(action: "download_from_\(name)", sidecar: sidecar)
+            log(.pull, .success, sidecar)
         }
         
         do {
@@ -302,6 +364,10 @@ class Synchronizer {
             return true
         } catch {
             _error.send(("reconcile", error))
+            // A local sidecar read failure happens before any push or pull, it isn't a history entry
+            if let (kind, sidecar) = attempt {
+                log(kind, .failure(context: "reconcile", message: error.localizedDescription), sidecar)
+            }
             return false
         }
     }
@@ -355,7 +421,7 @@ extension Synchronizer {
         static let sidecar = "nustash_index.html.sidecar.json"
     }
     
-    enum Option: String, CaseIterable, Identifiable {
+    enum Option: String, CaseIterable, Identifiable, Codable {
         var id: String { rawValue }
         case local
         case icloud
