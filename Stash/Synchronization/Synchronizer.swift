@@ -281,7 +281,7 @@ class Synchronizer {
     // MARK: - Private
     
     /// Reconciles local with `remoteSidecar` of `provider` (registered as `option`) by timestamp, last writer wins.
-    /// Logs a push or pull to history, a no-op isn't logged. Returns false if it failed, the error is already reported.
+    /// Logs a push, pull or no-op to history; a failure is logged through `_error`. Returns false if it failed, the error is already reported.
     @discardableResult
     private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
         func _push(sidecar: Sidecar) async throws {

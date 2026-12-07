@@ -41,7 +41,7 @@ final class HistoryViewModel: ObservableObject {
 // MARK: - Presentation
 
 extension Synchronizer.History.Record {
-    /// One-line description built from `context`, e.g. "Pull from Dropbox" or "Push to Dropbox failed".
+    /// One-line description built from `context`, prefixed with an outcome emoji, e.g. "✅ - pull from Dropbox".
     var title: String {
         let base = context.isEmpty ? "sync" : context
         switch outcome {

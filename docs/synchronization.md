@@ -88,17 +88,34 @@ Policy: **last writer wins by timestamp, uid checked first.**
 
 Guards:
 
-- **Push** skips (and logs `skip push_to_…`) if the local document is missing or empty.
-- **Pull** skips (and logs `skip download_from_…`) if the remote document is empty — an empty remote never
-  wipes local data.
+- **Push** skips (and logs a `trivial` entry, "local document is empty") if the local document is missing or empty.
+- **Pull** skips (and logs a `trivial` entry, "remote document is empty") if the remote document is empty — an
+  empty remote never wipes local data.
 - **Pull** with a remote sidecar but no remote document raises `SyncError.fileNotFound` — that is an
   abnormal remote state and is surfaced to the user.
 
-Each push/pull is logged to `History` with its kind, trigger (`save` / `readiness` / `remoteChange`), provider
-and outcome (success, skipped for an empty document, or failed). Every `save(document:)` logs one `save` entry
-(`provider: local` without a remote). Fetch failures (`strayError`, and the readiness compare) are logged as `fetch`.
-No-op reconciles and readiness changes are not logged. Consecutive identical failures collapse into one entry with
-a count. Errors are also sent to the status line as `reconcile: <description>`.
+### History
+
+Every entry in `History` is a `Record` with a free-form `context` string, an `outcome` and, if one applies, the
+sidecar `Version` it concerns. `outcome` is one of:
+
+- `success`
+- `trivial(reason:)`: nothing to do. Covers no-op reconciles ("same sidecar", both sidecars absent) and the
+  empty-document skips above.
+- `failure(message:)`: the error's `localizedDescription`.
+
+| Context | Logged when |
+|---------|-------------|
+| `push to <Provider>` / `pull from <Provider>` | A reconcile pushes or pulls (success or empty-document skip). |
+| `compare sidecars` | A reconcile finds nothing to do. |
+| `send sidecar & document to <option>` | `save(document:)` pushes directly to the active remote. |
+| `local save sidecar & document` | `save(document:)` without a remote, or its local write fails. |
+| any error context | Every non-nil value sent to `_error` is logged as a `failure` under its context: `reconcile`, provider `strayError`s (poll / monitor), the readiness sidecar fetch, rotation, retry. |
+
+Readiness changes themselves are not logged. Consecutive entries with the same context and outcome collapse into
+one row with a `counter`; for a success or `trivial` entry the sidecar version must match as well. The Sync History
+window shows each row with an outcome icon, its context, and on expand the error or no-op reason, occurrence span
+and version.
 
 `reconcile` takes the `provider` explicitly instead of reading the current approach, so if the user
 switches backend mid-operation, the sidecar and the document always come from the same provider.
@@ -131,7 +148,7 @@ These ticks are enqueued as **droppable**: if a tick is already waiting or runni
 
 ### 3. Save
 
-`save(document:)` writes locally (`local_edit`), then pushes directly to the active remote. If the push
+`save(document:)` writes locally, then pushes directly to the active remote. If the push
 fails (offline, expired token), the local copy is newer than remote, and the next poll tick or readiness
 event pushes it. Saves are **never dropped**.
 
@@ -213,6 +230,6 @@ with a temporary `History` file. `FakeRemote.tick()` simulates a poll tick.
 
 `StashTests/SynchronizerTests.swift` covers every reconcile row and guard, the readiness trigger, approach
 switching, save and offline recovery, `Lane` ordering and dropping, the polling loop (backoff, pause,
-restart), `History`, and two-device convergence.
+restart), `History` (persistence, pruning, collapsing), what each sync path logs to history, and two-device convergence.
 
 Run: `xcodebuild test -project Stash.xcodeproj -scheme Stash -destination 'platform=macOS' -only-testing:StashTests`

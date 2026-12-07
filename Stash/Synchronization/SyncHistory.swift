@@ -88,7 +88,7 @@ extension Synchronizer.History {
         enum Outcome: Codable, Equatable {
             case success
             case trivial(reason: String)
-            /// `context` is the tag reported along with the error, `message` its `localizedDescription`
+            /// `message` is the error's `localizedDescription`, the record's `context` is the tag it was reported with
             case failure(message: String)
             
             var failed: Bool {

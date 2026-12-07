@@ -103,7 +103,7 @@ private struct _Row: View {
                 detail("No-op Reason", reason)
             }
             if record.counter > 1 {
-                detail("Occurrences", "\(record.counter), \(record.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")
+                detail("Occurrences", "\(record.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")
             }
             if let version = record.sidecar {
                 detail("Version", String(version.uid.uuidString.prefix(8)))
