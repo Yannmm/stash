@@ -41,47 +41,33 @@ final class HistoryViewModel: ObservableObject {
 // MARK: - Presentation
 
 extension Synchronizer.History.Record {
-    /// One-line description, e.g. "Pulled from Dropbox" or "Push to Dropbox failed".
+    /// One-line description built from `context`, e.g. "Pull from Dropbox" or "Push to Dropbox failed".
     var title: String {
-        let name = provider.description
-        switch (kind, outcome) {
-        case (.save, .success):
-            return provider == .local ? "Saved locally" : "Saved and pushed to \(name)"
-        case (.save, .failure):
-            return provider == .local ? "Save failed" : "Saved locally, push to \(name) failed"
-        case (.push, .success): return "Pushed to \(name)"
-        case (.pull, .success): return "Pulled from \(name)"
-        case (.push, .failure): return "Push to \(name) failed"
-        case (.pull, .failure): return "Pull from \(name) failed"
-        case (.fetch, .failure): return "Fetch from \(name) failed"
-        case (.fetch, .success): return "Fetched from \(name)"
-        case (.push, .skip): return "Push to \(name) skipped, empty document"
-        case (.pull, .skip): return "Pull from \(name) skipped, empty document"
-        case (_, .skip): return "\(kind.rawValue.capitalized) skipped, empty document"
+        let base = context.isEmpty ? "Sync" : context.prefix(1).uppercased() + context.dropFirst()
+        switch outcome {
+        case .success: return base
+        case .failure: return "failure - \(base)"
+        case .skip: return "skip - \(base)"
         }
     }
 
     var symbol: String {
-        switch kind {
-        case .save: return "square.and.pencil"
-        case .push: return "icloud.and.arrow.up"
-        case .pull: return "icloud.and.arrow.down"
-        case .fetch: return "arrow.triangle.2.circlepath.icloud"
+        switch outcome {
+        case .success: return "checkmark.circle"
+        case .failure: return "exclamationmark.triangle"
+        case .skip: return "minus.circle"
         }
     }
 
+    /// The error's `localizedDescription`, nil unless failed.
     var failureMessage: String? {
-        if case .failure(let context, let message) = outcome { return "\(context): \(message)" }
-        return nil
+        guard case .failure(let message) = outcome else { return nil }
+        return message
     }
-}
 
-extension Synchronizer.History.Record.Trigger {
-    var description: String {
-        switch self {
-        case .save: return "Local edit"
-        case .readiness: return "Provider ready"
-        case .remoteChange: return "Remote check"
-        }
+    /// Why the operation was skipped, nil unless skipped.
+    var skipReason: String? {
+        guard case .skip(let reason) = outcome else { return nil }
+        return reason
     }
 }

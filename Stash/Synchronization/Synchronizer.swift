@@ -121,16 +121,6 @@ class Synchronizer {
             .sink { [weak self] x in
                 guard let self else { return }
                 self._error.send(x)
-                // Remote sidecar reads by polling or monitoring
-                if let (context, error) = x {
-                    let option = self._approach.value
-                    self.lane.enqueue {
-                        self._history.log(kind: .fetch,
-                                          trigger: .remoteChange,
-                                          provider: option,
-                                          outcome: .failure(context: context, message: error.localizedDescription))
-                    }
-                }
             }
             .store(in: &cancellables)
         
@@ -153,14 +143,10 @@ class Synchronizer {
                     do {
                         remoteSidecar = try await self._remoteSidecar(r)
                     } catch {
-                        self._error.send(("compare", error))
-                        self._history.log(kind: .fetch,
-                                          trigger: .readiness,
-                                          provider: option,
-                                          outcome: .failure(context: "compare", message: error.localizedDescription))
+                        self._error.send(("try to get remote sidecar", error))
                         return
                     }
-                    await self.reconcile(option, provider: r, remote: remoteSidecar, trigger: .readiness)
+                    await self.reconcile(option, provider: r, remote: remoteSidecar)
                 }
             }
             .store(in: &cancellables)
@@ -186,7 +172,7 @@ class Synchronizer {
                 // Drop ticks while a reconcile is pending, the next tick retries
                 self.lane.enqueue(droppable: true) {
                     // A healthy tick means sync has recovered, so drop the stale error
-                    if await self.reconcile(option, provider: provider, remote: remoteSidecar, trigger: .remoteChange), self._error.value != nil {
+                    if await self.reconcile(option, provider: provider, remote: remoteSidecar), self._error.value != nil {
                         self._error.send(nil)
                     }
                 }
@@ -210,6 +196,13 @@ class Synchronizer {
             .store(in: &cancellables)
         
         
+        _error
+            .compactMap({ $0 })
+            .sink { [weak self] (context, error) in
+                self?._history.log(context: context,
+                                  outcome: .failure(message: error.localizedDescription))
+            }
+            .store(in: &cancellables)
     }
     
     // MARK: - Public API
@@ -221,18 +214,12 @@ class Synchronizer {
             do {
                 sidecar = try local.write(html: html)
             } catch {
-                _error.send(("save", error))
-                _history.log(kind: .save,
-                             trigger: .save,
-                             provider: .local,
-                             outcome: .failure(context: "save", message: error.localizedDescription))
+                _error.send(("local save sidecar & document", error))
                 return
             }
             // Local write and direct push are one entry
             guard let r = remote else {
-                _history.log(kind: .save,
-                             trigger: .save,
-                             provider: .local,
+                _history.log(context: "local save sidecar & document",
                              outcome: .success,
                              sidecar: sidecar)
                 return
@@ -242,18 +229,11 @@ class Synchronizer {
                     throw SyncError.fileNotFound(FileName.document)
                 }
                 try await r.send(document: document, sidecar: sidecar)
-                _history.log(kind: .save,
-                             trigger: .save,
-                             provider: option,
+                _history.log(context: "send sidecar & document to \(option)",
                              outcome: .success,
                              sidecar: sidecar)
             } catch {
-                _error.send(("save", error))
-                _history.log(kind: .save,
-                             trigger: .save,
-                             provider: option,
-                             outcome: .failure(context: "save", message: error.localizedDescription),
-                             sidecar: sidecar)
+                _error.send(("send sidecar & document to \(option)", error))
             }
         }
     }
@@ -308,45 +288,47 @@ class Synchronizer {
     /// Reconciles local with `remoteSidecar` of `provider` (registered as `option`) by timestamp, last writer wins.
     /// Logs a push or pull to history, a no-op isn't logged. Returns false if it failed, the error is already reported.
     @discardableResult
-    private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?, trigger: History.Record.Trigger) async -> Bool {
-        // The operation under way, so a failure is logged against it
-        var attempt: (History.Record.Kind, Sidecar)?
-        
-        func log(_ kind: History.Record.Kind, _ outcome: History.Record.Outcome, _ sidecar: Sidecar) {
-            _history.log(kind: kind,
-                         trigger: trigger,
-                         provider: option,
-                         outcome: outcome,
-                         sidecar: sidecar)
-        }
-        
+    private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
         func _push(sidecar: Sidecar) async throws {
-            attempt = (.push, sidecar)
             guard let d = try await _localDocument(), d.count > 0 else {
-                log(.push, .skip(reason: .emptyDocument), sidecar)
+                _history.log(
+                    context: "push to \(option)",
+                    outcome: .skip(reason: "local document is empty"),
+                    sidecar: sidecar)
                 return
             }
             try await provider.send(document: d, sidecar: sidecar)
-            log(.push, .success, sidecar)
+            _history.log(
+                context: "push to \(option)",
+                outcome: .success,
+                sidecar: sidecar)
         }
         
         func _pull(sidecar: Sidecar) async throws {
-            attempt = (.pull, sidecar)
             guard let d = try await _remoteDocument(provider) else {
                 throw SyncError.fileNotFound(FileName.document)
             }
             guard d.count > 0 else {
-                log(.pull, .skip(reason: .emptyDocument), sidecar)
+                _history.log(
+                    context: "pull from \(option)",
+                    outcome: .skip(reason: "remote document is empty"),
+                    sidecar: sidecar)
                 return
             }
             try await local.copy(document: d, sidecar: sidecar)
-            log(.pull, .success, sidecar)
+            _history.log(
+                context: "pull from \(option)",
+                outcome: .success,
+                sidecar: sidecar)
         }
         
         do {
             let localSidecar = try await _localSidecar()
             switch (localSidecar, remoteSidecar) {
             case (nil, nil):
+                _history.log(
+                    context: "reconcile",
+                    outcome: .skip(reason: "both existing and icnoming sidecar is both nil"))
                 break
             case (let l?, nil):
                 try await _push(sidecar: l)
@@ -354,6 +336,10 @@ class Synchronizer {
                 try await _pull(sidecar: r)
             case (let l?, let r?):
                 if l.uid == r.uid {
+                    _history.log(
+                        context: "reconcile",
+                        outcome: .skip(reason: "same sidecar"),
+                        sidecar: l)
                     break
                 } else if l.timestamp > r.timestamp {
                     try await _push(sidecar: l)
@@ -363,11 +349,8 @@ class Synchronizer {
             }
             return true
         } catch {
+            // TODO: both sidecar
             _error.send(("reconcile", error))
-            // A local sidecar read failure happens before any push or pull, it isn't a history entry
-            if let (kind, sidecar) = attempt {
-                log(kind, .failure(context: "reconcile", message: error.localizedDescription), sidecar)
-            }
             return false
         }
     }

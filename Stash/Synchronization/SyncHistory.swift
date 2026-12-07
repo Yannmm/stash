@@ -35,15 +35,13 @@ extension Synchronizer {
             load()
         }
         
-        func log(kind: Record.Kind, trigger: Record.Trigger, provider: Option, outcome: Record.Outcome, sidecar: Sidecar? = nil) {
+        func log(context: String, outcome: Record.Outcome, sidecar: Sidecar? = nil) {
             let at = now()
             let entry = Record(id: UUID(),
                                occurredAt: at,
                                lastOccurredAt: at,
                                counter: 1,
-                               kind: kind,
-                               trigger: trigger,
-                               provider: provider,
+                               context: context,
                                outcome: outcome,
                                sidecar: sidecar.map(Record.Version.init))
             var list = _records.value
@@ -87,28 +85,11 @@ extension Synchronizer {
 
 extension Synchronizer.History {
     struct Record: Codable, Equatable, Identifiable {
-        enum Kind: String, Codable, CaseIterable {
-            case save, push, pull, fetch
-        }
-        
-        enum Trigger: String, Codable, CaseIterable {
-            /// A local edit
-            case save
-            /// The provider became ready, including a manual retry
-            case readiness
-            /// A poll tick or monitor event from the remote
-            case remoteChange
-        }
-        
-        enum SkipReason: String, Codable {
-            case emptyDocument
-        }
-        
         enum Outcome: Codable, Equatable {
             case success
-            case skip(reason: SkipReason)
+            case skip(reason: String)
             /// `context` is the tag reported along with the error, `message` its `localizedDescription`
-            case failure(context: String, message: String)
+            case failure(message: String)
             
             var failed: Bool {
                 if case .failure = self { return true }
@@ -138,16 +119,15 @@ extension Synchronizer.History {
         var lastOccurredAt: Date
         /// Number of collapsed identical failures, 1 for a single operation
         var counter: Int
-        let kind: Kind
-        let trigger: Trigger
-        let provider: Synchronizer.Option
+        let context: String
         let outcome: Outcome
+        /// Latest sidecar
         let sidecar: Version?
         
         /// Whether `other` repeats this failure, so they collapse into one row.
         func collapses(_ other: Record) -> Bool {
-            guard case .failure(_, let m1) = outcome, case .failure(_, let m2) = other.outcome else { return false }
-            return kind == other.kind && trigger == other.trigger && provider == other.provider && m1 == m2
+            guard case .failure(let m1) = outcome, case .failure(let m2) = other.outcome else { return false }
+            return context == other.context && m1 == m2
         }
     }
 }

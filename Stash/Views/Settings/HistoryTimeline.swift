@@ -22,10 +22,10 @@ struct HistoryTimeline: View {
                                        systemImage: "clock.arrow.circlepath")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(viewModel.visibleRecords) { entry in
-                    _Row(entry: entry, isExpanded: Binding(
-                        get: { expanded.contains(entry.id) },
-                        set: { if $0 { expanded.insert(entry.id) } else { expanded.remove(entry.id) } }
+                List(viewModel.visibleRecords) { record in
+                    _Row(record: record, isExpanded: Binding(
+                        get: { expanded.contains(record.id) },
+                        set: { if $0 { expanded.insert(record.id) } else { expanded.remove(record.id) } }
                     ))
                 }
                 .listStyle(.inset)
@@ -61,11 +61,11 @@ struct HistoryTimeline: View {
 }
 
 private struct _Row: View {
-    let entry: Synchronizer.History.Record
+    let record: Synchronizer.History.Record
 
     @Binding var isExpanded: Bool
 
-    private var failed: Bool { entry.outcome.failed }
+    private var failed: Bool { record.outcome.failed }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
@@ -73,24 +73,21 @@ private struct _Row: View {
                 .padding(.vertical, 4)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: entry.symbol)
+                Image(systemName: record.symbol)
                     .foregroundStyle(failed ? Color.red : Color.secondary)
                     .frame(width: 20)
-                Text(entry.title)
+                Text(record.title)
                     .foregroundStyle(failed ? Color.red : Color.primary)
                     .lineLimit(1)
-                if entry.counter > 1 {
-                    Text("×\(entry.counter)")
+                if record.counter > 1 {
+                    Text("×\(record.counter)")
                         .font(.caption)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Capsule().fill(Color.red.opacity(0.15)))
                 }
                 Spacer()
-                Text(entry.trigger.description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                RelativeTime(date: entry.lastOccurredAt)
+                RelativeTime(date: record.lastOccurredAt)
                     .frame(minWidth: 80, alignment: .trailing)
             }
         }
@@ -99,18 +96,23 @@ private struct _Row: View {
     @ViewBuilder
     private var details: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-            if let message = entry.failureMessage {
+            if let message = record.failureMessage {
                 detail("Error", message)
             }
-            if entry.counter > 1 {
-                detail("Occurrences", "\(entry.counter), \(entry.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(entry.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")
+            if let reason = record.skipReason {
+                detail("Reason", reason)
             }
-            if let version = entry.sidecar {
+            if record.counter > 1 {
+                detail("Occurrences", "\(record.counter), \(record.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")
+            }
+            if let version = record.sidecar {
                 detail("Version", String(version.uid.uuidString.prefix(8)))
                 detail("Edited on", version.device)
                 detail("Edited at", version.timestamp.formatted(date: .abbreviated, time: .standard))
             }
-            detail("Provider", entry.provider.description)
+            if !record.context.isEmpty {
+                detail("Context", record.context)
+            }
         }
         .font(.callout)
         .textSelection(.enabled)
