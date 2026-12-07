@@ -87,7 +87,7 @@ extension Synchronizer.History {
     struct Record: Codable, Equatable, Identifiable {
         enum Outcome: Codable, Equatable {
             case success
-            case skip(reason: String)
+            case trivial(reason: String)
             /// `context` is the tag reported along with the error, `message` its `localizedDescription`
             case failure(message: String)
             

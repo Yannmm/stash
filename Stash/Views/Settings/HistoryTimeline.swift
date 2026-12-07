@@ -99,8 +99,8 @@ private struct _Row: View {
             if let message = record.failureMessage {
                 detail("Error", message)
             }
-            if let reason = record.skipReason {
-                detail("Reason", reason)
+            if let reason = record.noOpReason {
+                detail("No-op Reason", reason)
             }
             if record.counter > 1 {
                 detail("Occurrences", "\(record.counter), \(record.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")

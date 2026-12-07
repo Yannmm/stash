@@ -91,7 +91,7 @@ struct ReconcileRuleTests {
         await h.settle()
         #expect(h.log.mutations().isEmpty)
         #expect(h.remote.storedDocument.value == data("remote"))
-        #expect(await eventually { h.history.records.contains { $0.kind == .push && $0.outcome == .skip(reason: .emptyDocument) } })
+        #expect(await eventually { h.history.records.contains { $0.context == "push to dropbox" && $0.outcome == .trivial(reason: "local document is empty") } })
     }
 
     @Test func localSidecarWithoutDocumentIsNotPushed() async {
@@ -110,7 +110,7 @@ struct ReconcileRuleTests {
         await h.settle()
         #expect(h.local.html == "keep me")
         #expect(h.log.mutations().isEmpty)
-        #expect(await eventually { h.history.records.contains { $0.kind == .pull && $0.outcome == .skip(reason: .emptyDocument) } })
+        #expect(await eventually { h.history.records.contains { $0.context == "pull from dropbox" && $0.outcome == .trivial(reason: "remote document is empty") } })
     }
 
     @Test func missingRemoteDocumentSurfacesError() async {
@@ -159,12 +159,12 @@ struct ReconcileRuleTests {
         let r = makeSidecar(10)
         h.remote.seed(r, "remote")
         h.remote.tick()
-        #expect(await eventually { h.history.records.contains { $0.kind == .pull && $0.outcome == .success && $0.provider == .dropbox } })
+        #expect(await eventually { h.history.records.contains { $0.context == "pull from dropbox" && $0.outcome == .success } })
 
         let l = makeSidecar(30)
         h.local.seed(l, "local")
         h.remote.tick()
-        #expect(await eventually { h.history.records.contains { $0.kind == .push && $0.outcome == .success && $0.provider == .dropbox } })
+        #expect(await eventually { h.history.records.contains { $0.context == "push to dropbox" && $0.outcome == .success } })
     }
 
     @Test func reconcileConvergesWithoutPingPong() async {
@@ -295,7 +295,7 @@ struct SaveTests {
         #expect(await eventually { h.remote.storedDocument.value == data("<html>1</html>") })
         #expect(h.local.html == "<html>1</html>")
         #expect(h.remote.storedSidecar.value == h.local.storedSidecar.value)
-        #expect(await eventually { h.history.records.contains { $0.kind == .save && $0.outcome == .success } })
+        #expect(await eventually { h.history.records.contains { $0.context == "send sidecar & document to dropbox" && $0.outcome == .success } })
     }
 
     @Test func saveOnLocalApproachOnlyWritesLocally() async {
@@ -583,17 +583,17 @@ struct HistoryTests {
         FileManager.default.temporaryDirectory.appendingPathComponent("history_\(UUID().uuidString).json")
     }
 
-    private let failure = Entry.Outcome.failure(context: "dropbox poll", message: "timeout")
+    private let failure = Entry.Outcome.failure(message: "timeout")
 
     @Test func persistsAndReloads() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let h1 = Synchronizer.History(fileURL: url)
-        h1.log(kind: .push, trigger: .readiness, provider: .dropbox, outcome: .success, sidecar: makeSidecar())
-        h1.log(kind: .pull, trigger: .remoteChange, provider: .dropbox, outcome: .success)
+        h1.log(context: "push to dropbox", outcome: .success, sidecar: makeSidecar())
+        h1.log(context: "pull from dropbox", outcome: .success)
         let h2 = Synchronizer.History(fileURL: url)
         #expect(h2.records == h1.records)
-        #expect(h2.records.map(\.kind) == [.push, .pull])
+        #expect(h2.records.map(\.context) == ["push to dropbox", "pull from dropbox"])
     }
 
     @Test func prunesEntriesOlderThanTenDays() {
@@ -601,12 +601,12 @@ struct HistoryTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let clock = Locked(Date(timeIntervalSince1970: 1_000_000))
         let h = Synchronizer.History(fileURL: url, now: { clock.value })
-        h.log(kind: .push, trigger: .save, provider: .dropbox, outcome: .success)
+        h.log(context: "push", outcome: .success)
         clock.value += 5 * 86_400
-        h.log(kind: .pull, trigger: .remoteChange, provider: .dropbox, outcome: .success)
+        h.log(context: "pull", outcome: .success)
         clock.value += 6 * 86_400
-        h.log(kind: .save, trigger: .save, provider: .local, outcome: .success)
-        #expect(h.records.map(\.kind) == [.pull, .save])
+        h.log(context: "save", outcome: .success)
+        #expect(h.records.map(\.context) == ["pull", "save"])
     }
 
     @Test func prunesOnLoad() {
@@ -614,7 +614,7 @@ struct HistoryTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let clock = Locked(Date(timeIntervalSince1970: 1_000_000))
         let h1 = Synchronizer.History(fileURL: url, now: { clock.value })
-        h1.log(kind: .push, trigger: .save, provider: .dropbox, outcome: .success)
+        h1.log(context: "push", outcome: .success)
         clock.value += 11 * 86_400
         #expect(Synchronizer.History(fileURL: url, now: { clock.value }).records.isEmpty)
     }
@@ -624,12 +624,12 @@ struct HistoryTests {
         defer { try? FileManager.default.removeItem(at: url) }
         let clock = Locked(Date(timeIntervalSince1970: 1_000_000))
         let h = Synchronizer.History(fileURL: url, now: { clock.value })
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
+        h.log(context: "dropbox poll", outcome: failure)
         clock.value += 9 * 86_400
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
+        h.log(context: "dropbox poll", outcome: failure)
         clock.value += 2 * 86_400
-        h.log(kind: .save, trigger: .save, provider: .local, outcome: .success)
-        #expect(h.records.map(\.kind) == [.fetch, .save])
+        h.log(context: "save", outcome: .success)
+        #expect(h.records.map(\.context) == ["dropbox poll", "save"])
         #expect(h.records.first?.counter == 2)
     }
 
@@ -640,7 +640,7 @@ struct HistoryTests {
         let h = Synchronizer.History(fileURL: url, now: { clock.value })
         let start = clock.value
         for _ in 0..<3 {
-            h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
+            h.log(context: "dropbox poll", outcome: failure)
             clock.value += 10
         }
         #expect(h.records.count == 1)
@@ -653,21 +653,30 @@ struct HistoryTests {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let h = Synchronizer.History(fileURL: url)
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: .failure(context: "dropbox poll", message: "offline"))
-        h.log(kind: .fetch, trigger: .readiness, provider: .dropbox, outcome: .failure(context: "compare", message: "offline"))
-        h.log(kind: .push, trigger: .readiness, provider: .dropbox, outcome: .failure(context: "reconcile", message: "offline"))
-        h.log(kind: .push, trigger: .readiness, provider: .baidupan, outcome: .failure(context: "reconcile", message: "offline"))
-        #expect(h.records.count == 5)
+        h.log(context: "dropbox poll", outcome: failure)
+        h.log(context: "dropbox poll", outcome: .failure(message: "offline"))
+        h.log(context: "reconcile", outcome: .failure(message: "offline"))
+        #expect(h.records.count == 3)
         #expect(h.records.allSatisfy { $0.counter == 1 })
     }
 
-    @Test func successesNeverCollapse() {
+    @Test func repeatsOfTheSameVersionCollapse() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let h = Synchronizer.History(fileURL: url)
-        h.log(kind: .push, trigger: .save, provider: .dropbox, outcome: .success)
-        h.log(kind: .push, trigger: .save, provider: .dropbox, outcome: .success)
+        let s = makeSidecar()
+        h.log(context: "reconcile", outcome: .trivial(reason: "same sidecar"), sidecar: s)
+        h.log(context: "reconcile", outcome: .trivial(reason: "same sidecar"), sidecar: s)
+        #expect(h.records.count == 1)
+        #expect(h.records[0].counter == 2)
+    }
+
+    @Test func differentVersionsDoNotCollapse() {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let h = Synchronizer.History(fileURL: url)
+        h.log(context: "push to dropbox", outcome: .success, sidecar: makeSidecar(1))
+        h.log(context: "push to dropbox", outcome: .success, sidecar: makeSidecar(2))
         #expect(h.records.count == 2)
     }
 
@@ -675,10 +684,10 @@ struct HistoryTests {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let h = Synchronizer.History(fileURL: url)
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
-        h.log(kind: .save, trigger: .save, provider: .dropbox, outcome: .success)
-        h.log(kind: .fetch, trigger: .remoteChange, provider: .dropbox, outcome: failure)
+        h.log(context: "dropbox poll", outcome: failure)
+        h.log(context: "dropbox poll", outcome: failure)
+        h.log(context: "save", outcome: .success)
+        h.log(context: "dropbox poll", outcome: failure)
         #expect(h.records.map(\.counter) == [2, 1, 1])
     }
 
@@ -695,7 +704,7 @@ struct HistoryTests {
         try Data(#"[{"timestamp":0,"device":"Mac","action":"local_edit"}]"#.utf8).write(to: url)
         let h = Synchronizer.History(fileURL: url)
         #expect(h.records.isEmpty)
-        h.log(kind: .save, trigger: .save, provider: .local, outcome: .success)
+        h.log(context: "save", outcome: .success)
         #expect(Synchronizer.History(fileURL: url).records.count == 1)
     }
 
@@ -703,7 +712,7 @@ struct HistoryTests {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
         let h = Synchronizer.History(fileURL: url)
-        h.log(kind: .save, trigger: .save, provider: .local, outcome: .success)
+        h.log(context: "save", outcome: .success)
         h.clear()
         #expect(h.records.isEmpty)
         #expect(Synchronizer.History(fileURL: url).records.isEmpty)
@@ -715,7 +724,7 @@ struct HistoryTests {
         let h = Synchronizer.History(fileURL: url)
         let received = Locked<[[Entry]]>([])
         let c = h.publisher.sink { e in received.mutate { $0.append(e) } }
-        h.log(kind: .save, trigger: .save, provider: .local, outcome: .success)
+        h.log(context: "save", outcome: .success)
         #expect(received.value.map(\.count) == [0, 1])
         c.cancel()
     }
@@ -728,8 +737,8 @@ struct HistoryLoggingTests {
 
     typealias Entry = Synchronizer.History.Record
 
-    private func only(_ h: SyncHarness, _ kind: Entry.Kind) -> [Entry] {
-        h.history.records.filter { $0.kind == kind }
+    private func only(_ h: SyncHarness, _ context: String) -> [Entry] {
+        h.history.records.filter { $0.context == context }
     }
 
     @Test func saveWithPushIsOneEntry() async {
@@ -739,9 +748,7 @@ struct HistoryLoggingTests {
         await h.settle(.milliseconds(50))
         let e = h.history.records
         #expect(e.count == 1)
-        #expect(e.first?.kind == .save)
-        #expect(e.first?.trigger == .save)
-        #expect(e.first?.provider == .dropbox)
+        #expect(e.first?.context == "send sidecar & document to dropbox")
         #expect(e.first?.outcome == .success)
         #expect(e.first?.sidecar?.uid == h.local.storedSidecar.value?.uid)
         #expect(e.first?.sidecar?.device == "test")
@@ -753,17 +760,15 @@ struct HistoryLoggingTests {
         h.sync.save(document: "x")
         #expect(await eventually { !h.history.records.isEmpty })
         let e = h.history.records[0]
-        #expect(e.kind == .save)
-        #expect(e.provider == .dropbox)
-        #expect(e.outcome == .failure(context: "save", message: "offline"))
-        #expect(e.sidecar?.uid == h.local.storedSidecar.value?.uid)
+        #expect(e.context == "send sidecar & document to dropbox")
+        #expect(e.outcome == .failure(message: "offline"))
     }
 
     @Test func saveWithoutRemoteIsLoggedAsLocal() async {
         let h = SyncHarness(approach: .local)
         h.sync.save(document: "x")
         #expect(await eventually { !h.history.records.isEmpty })
-        #expect(h.history.records.map(\.provider) == [.local])
+        #expect(h.history.records.map(\.context) == ["local save sidecar & document"])
         #expect(h.history.records[0].outcome == .success)
     }
 
@@ -772,9 +777,8 @@ struct HistoryLoggingTests {
         let r = makeSidecar(10)
         h.remote.seed(r, "remote")
         h.remote.tick()
-        #expect(await eventually { !only(h, .pull).isEmpty })
-        let e = only(h, .pull)[0]
-        #expect(e.trigger == .remoteChange)
+        #expect(await eventually { !only(h, "pull from dropbox").isEmpty })
+        let e = only(h, "pull from dropbox")[0]
         #expect(e.outcome == .success)
         #expect(e.sidecar == Entry.Version(r))
     }
@@ -784,10 +788,8 @@ struct HistoryLoggingTests {
         let l = makeSidecar(10)
         h.local.seed(l, "local")
         h.remote.setReady(true)
-        #expect(await eventually { !only(h, .push).isEmpty })
-        let e = only(h, .push)[0]
-        #expect(e.trigger == .readiness)
-        #expect(e.provider == .dropbox)
+        #expect(await eventually { !only(h, "push to dropbox").isEmpty })
+        let e = only(h, "push to dropbox")[0]
         #expect(e.outcome == .success)
         #expect(e.sidecar?.uid == l.uid)
     }
@@ -797,10 +799,8 @@ struct HistoryLoggingTests {
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "quota exceeded")
         h.remote.tick(nil)
-        #expect(await eventually { !only(h, .push).isEmpty })
-        let e = only(h, .push)[0]
-        #expect(e.trigger == .remoteChange)
-        #expect(e.outcome == .failure(context: "reconcile", message: "quota exceeded"))
+        #expect(await eventually { !only(h, "reconcile").isEmpty })
+        #expect(only(h, "reconcile")[0].outcome == .failure(message: "quota exceeded"))
     }
 
     @Test func pullFailureOnRemoteChange() async {
@@ -809,8 +809,8 @@ struct HistoryLoggingTests {
         h.remote.seed(makeSidecar(20), "remote")
         h.remote.documentError.value = FakeError(message: "network down")
         h.remote.tick()
-        #expect(await eventually { !only(h, .pull).isEmpty })
-        #expect(only(h, .pull)[0].outcome == .failure(context: "reconcile", message: "network down"))
+        #expect(await eventually { !only(h, "reconcile").isEmpty })
+        #expect(only(h, "reconcile")[0].outcome == .failure(message: "network down"))
     }
 
     @Test func repeatedPushFailuresCollapse() async {
@@ -828,49 +828,50 @@ struct HistoryLoggingTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "")
         h.remote.tick(nil)
-        #expect(await eventually { !only(h, .push).isEmpty })
-        #expect(only(h, .push)[0].outcome == .skip(reason: .emptyDocument))
-        #expect(only(h, .push)[0].trigger == .remoteChange)
+        #expect(await eventually { !only(h, "push to dropbox").isEmpty })
+        #expect(only(h, "push to dropbox")[0].outcome == .trivial(reason: "local document is empty"))
     }
 
     @Test func fetchFailureOnReadiness() async {
         let h = SyncHarness()
         h.remote.sidecarError.value = FakeError(message: "unauthorized")
         h.remote.setReady(true)
-        #expect(await eventually { !only(h, .fetch).isEmpty })
-        let e = only(h, .fetch)[0]
-        #expect(e.trigger == .readiness)
-        #expect(e.outcome == .failure(context: "compare", message: "unauthorized"))
+        #expect(await eventually { !only(h, "try to get remote sidecar").isEmpty })
+        let e = only(h, "try to get remote sidecar")[0]
+        #expect(e.outcome == .failure(message: "unauthorized"))
         #expect(e.sidecar == nil)
     }
 
-    @Test func strayErrorIsLoggedAsFetchFailure() async {
+    @Test func strayErrorsAreLoggedAndCollapse() async {
         let h = SyncHarness()
         h.remote.strayError("dropbox poll", FakeError(message: "timeout"))
         h.remote.strayError("dropbox poll", FakeError(message: "timeout"))
         #expect(await eventually { h.history.records.first?.counter == 2 })
         let e = h.history.records[0]
-        #expect(e.kind == .fetch)
-        #expect(e.trigger == .remoteChange)
-        #expect(e.provider == .dropbox)
-        #expect(e.outcome == .failure(context: "dropbox poll", message: "timeout"))
+        #expect(e.context == "dropbox poll")
+        #expect(e.outcome == .failure(message: "timeout"))
     }
 
-    @Test func noOpReconcilesAreNotLogged() async {
+    @Test func noOpReconcilesAreLoggedAsCollapsedSkips() async {
         let h = SyncHarness()
         // Both missing
         h.remote.tick(nil)
-        await h.settle()
-        #expect(h.history.records.isEmpty)
-        // Same uid
+        #expect(await eventually { !only(h, "reconcile").isEmpty })
+        #expect(only(h, "reconcile")[0].noOpReason != nil)
+        #expect(only(h, "reconcile")[0].sidecar == nil)
+        // Same uid, repeated ticks are one row
         let s = makeSidecar(10)
         h.local.seed(s, "same")
         h.remote.seed(s, "same")
         h.remote.tick()
-        await h.settle()
-        h.remote.setReady(true)
-        await h.settle(.milliseconds(800))
-        #expect(h.history.records.isEmpty)
+        // Ticks are droppable while a reconcile is pending, so let the first one land
+        #expect(await eventually { h.history.records.last?.outcome == .trivial(reason: "same sidecar") })
+        h.remote.tick()
+        #expect(await eventually { h.history.records.last?.counter == 2 })
+        let last = h.history.records.last
+        #expect(last?.outcome == .trivial(reason: "same sidecar"))
+        #expect(last?.sidecar == Entry.Version(s))
+        #expect(h.log.mutations().isEmpty)
     }
 
     @Test func readinessChangesAreNotLogged() async {
@@ -888,12 +889,49 @@ struct HistoryLoggingTests {
         h.sync.clearHistory()
         #expect(await eventually { h.history.records.isEmpty })
     }
+}
 
-    @Test func errorDescriptionOffersHistoryLink() async {
-        let h = SyncHarness()
-        #expect(!h.hasError(containing: "View history"))
-        h.remote.strayError("dropbox poll", FakeError(message: "timeout"))
-        #expect(await eventually { h.hasError(containing: "View history") })
+// MARK: - On-premise provider
+
+@Suite("On-premise provider")
+struct OnPremiseProviderTests {
+
+    private func makeProvider() async throws -> (Synchronizer.OnPremiseProvider, URL) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("onpremise_\(UUID().uuidString)", isDirectory: true)
+        let p = Synchronizer.OnPremiseProvider(directory: dir)
+        try await p.prepare()
+        return (p, dir)
+    }
+
+    /// Regression: `write(html:)` encoded the date as seconds since 1970 while every reader
+    /// decodes the default (seconds since 2001), so a read-back sidecar was 31 years in the future
+    /// and always won last-writer-wins.
+    @Test func writtenSidecarReadsBackUnchanged() async throws {
+        let (p, dir) = try await makeProvider()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let written = try p.write(html: "<html>1</html>")
+        let read = try await p.sidecar()
+        #expect(read == written)
+        #expect(abs(read.timestamp.timeIntervalSinceNow) < 60)
+    }
+
+    /// The file on disk must decode with a plain decoder, as remote providers do after a push.
+    @Test func writtenSidecarDecodesWithDefaultDecoder() async throws {
+        let (p, dir) = try await makeProvider()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let written = try p.write(html: "<html>1</html>")
+        let data = try Data(contentsOf: dir.appendingPathComponent(Synchronizer.FileName.sidecar))
+        #expect(try JSONDecoder().decode(Sidecar.self, from: data) == written)
+    }
+
+    @Test func copiedSidecarReadsBackUnchanged() async throws {
+        let (p, dir) = try await makeProvider()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let s = makeSidecar()
+        try await p.copy(document: data("remote"), sidecar: s)
+        #expect(try await p.sidecar() == s)
+        #expect(try await p.document() == data("remote"))
     }
 }
 

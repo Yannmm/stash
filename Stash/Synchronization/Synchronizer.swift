@@ -139,14 +139,14 @@ class Synchronizer {
                 guard let self, let r = self.remote else { return }
                 let option = self._approach.value
                 self.lane.enqueue {
-                    let remoteSidecar: Sidecar?
+                    let sidecar: Sidecar?
                     do {
-                        remoteSidecar = try await self._remoteSidecar(r)
+                        sidecar = try await self._remoteSidecar(r)
                     } catch {
-                        self._error.send(("try to get remote sidecar", error))
+                        self._error.send(("get remote sidecar due to rediness change", error))
                         return
                     }
-                    await self.reconcile(option, provider: r, remote: remoteSidecar)
+                    await self.reconcile(option, provider: r, remote: sidecar)
                 }
             }
             .store(in: &cancellables)
@@ -285,7 +285,7 @@ class Synchronizer {
     @discardableResult
     private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
         func _push(sidecar: Sidecar) async throws {
-            try await push(provider: provider, sidecar: sidecar, context: "push to \(option)")
+            try await push(provider: provider, sidecar: sidecar, context: "push to \(option.description)")
         }
 
         func _pull(sidecar: Sidecar) async throws {
@@ -294,14 +294,14 @@ class Synchronizer {
             }
             guard d.count > 0 else {
                 _history.log(
-                    context: "pull from \(option)",
-                    outcome: .skip(reason: "remote document is empty"),
+                    context: "pull from \(option.description)",
+                    outcome: .trivial(reason: "remote document is empty"),
                     sidecar: sidecar)
                 return
             }
             try await local.copy(document: d, sidecar: sidecar)
             _history.log(
-                context: "pull from \(option)",
+                context: "pull from \(option.description)",
                 outcome: .success,
                 sidecar: sidecar)
         }
@@ -311,8 +311,8 @@ class Synchronizer {
             switch (localSidecar, remoteSidecar) {
             case (nil, nil):
                 _history.log(
-                    context: "reconcile",
-                    outcome: .skip(reason: "both existing and icnoming sidecar is both nil"))
+                    context: "compare sidecars",
+                    outcome: .trivial(reason: "both existing and icnoming sidecar is both nil"))
                 break
             case (let l?, nil):
                 try await _push(sidecar: l)
@@ -321,8 +321,8 @@ class Synchronizer {
             case (let l?, let r?):
                 if l.uid == r.uid {
                     _history.log(
-                        context: "reconcile",
-                        outcome: .skip(reason: "same sidecar"),
+                        context: "compare sidecars",
+                        outcome: .trivial(reason: "same sidecar"),
                         sidecar: l)
                     break
                 } else if l.timestamp > r.timestamp {
@@ -344,7 +344,7 @@ class Synchronizer {
         guard let d = try await _localDocument(), d.count > 0 else {
             _history.log(
                 context: context,
-                outcome: .skip(reason: "local document is empty"),
+                outcome: .trivial(reason: "local document is empty"),
                 sidecar: sidecar)
             return
         }

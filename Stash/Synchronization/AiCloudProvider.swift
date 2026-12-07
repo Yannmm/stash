@@ -77,7 +77,7 @@ extension Synchronizer {
                         let sidecar = try JSONDecoder().decode(Sidecar.self, from: data)
                         self._onArrive.send(sidecar)
                     } catch {
-                        _strayError.send(("icloud monitor", error))
+                        _strayError.send(("monitor iCloud container", error))
                     }
                 }
             monitor.start()

@@ -43,11 +43,11 @@ final class HistoryViewModel: ObservableObject {
 extension Synchronizer.History.Record {
     /// One-line description built from `context`, e.g. "Pull from Dropbox" or "Push to Dropbox failed".
     var title: String {
-        let base = context.isEmpty ? "Sync" : context.prefix(1).uppercased() + context.dropFirst()
+        let base = context.isEmpty ? "sync" : context
         switch outcome {
-        case .success: return base
-        case .failure: return "failure - \(base)"
-        case .skip: return "skip - \(base)"
+        case .success: return "✅ - \(base)"
+        case .failure: return "❌ - \(base)"
+        case .trivial: return "👀 - \(base)"
         }
     }
 
@@ -55,7 +55,7 @@ extension Synchronizer.History.Record {
         switch outcome {
         case .success: return "checkmark.circle"
         case .failure: return "exclamationmark.triangle"
-        case .skip: return "minus.circle"
+        case .trivial: return "minus.circle"
         }
     }
 
@@ -66,8 +66,8 @@ extension Synchronizer.History.Record {
     }
 
     /// Why the operation was skipped, nil unless skipped.
-    var skipReason: String? {
-        guard case .skip(let reason) = outcome else { return nil }
+    var noOpReason: String? {
+        guard case .trivial(let reason) = outcome else { return nil }
         return reason
     }
 }
