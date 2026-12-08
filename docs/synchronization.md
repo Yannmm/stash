@@ -146,6 +146,9 @@ launch and switching backend.
 These ticks are enqueued as **droppable**: if a tick is already waiting or running, new ticks are discarded
 (the next one retries). This stops slow networks from building a backlog.
 
+A tick that arrived before a push which has since finished is skipped and logged as a no-op, because its
+remote sidecar is out of date: reconciling against it could pull the pre-push version back over the save.
+
 ### 3. Save
 
 `save(document:)` writes locally, then pushes directly to the active remote. If the push
@@ -218,8 +221,12 @@ If `pause`/`prepare` throws, the error is shown under the `retry <approach>` con
 - **Non-atomic remote pair.** The document and sidecar are uploaded separately. If the sidecar upload fails,
   other devices see no change; the next local-newer reconcile repairs it. If a reader downloads between
   the two uploads, it may see a new document with the old sidecar until the next tick.
-- **One redundant push.** A poll tick that read the remote sidecar just before a `save()` push can push the
-  same version again once. Harmless.
+- **One redundant push.** Stale ticks are only detected if they *arrive* before the push finishes. A poll
+  whose read was still in flight during a `save()` push arrives afterwards with the pre-push sidecar, and
+  usually just pushes the same version again once. If another device's clock is ahead, it can pull instead.
+- **Legacy sidecar dates.** Builds from `0054700` up to `7defd44` wrote the local sidecar date as seconds
+  since 1970, which decodes 31 years late. `Sidecar` and history decoding treat any date past 2048 as that
+  encoding and repair it.
 - **Poll cost.** Dropbox / Baidu Pan download the sidecar every 10 s while active.
 
 ## Testing

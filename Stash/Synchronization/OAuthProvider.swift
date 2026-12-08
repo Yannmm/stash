@@ -23,11 +23,11 @@ extension Synchronizer {
 
         private let _strayError = PassthroughSubject<(String, Error)?, Never>()
 
-        var onArrive: AnyPublisher<Sidecar?, Never> { _onArrive.eraseToAnyPublisher() }
+        var onArrive: AnyPublisher<Void, Never> { _onArrive.eraseToAnyPublisher() }
 
-        func setOnArrive(_ sidecar: Sidecar?) { _onArrive.send(sidecar) }
+        func onTick() { _onArrive.send(()) }
 
-        private let _onArrive = PassthroughSubject<Sidecar?, Never>()
+        private let _onArrive = PassthroughSubject<Void, Never>()
 
         var poltask: Task<Void, Never>?
 
@@ -102,10 +102,6 @@ extension Synchronizer {
             try await upload(path: sidecarPath, data: try JSONEncoder().encode(sidecar))
         }
 
-        func onPollError(_ error: Error) {
-            _strayError.send(("\(name) poll", error))
-        }
-
         // MARK: - Auth
 
         func checkAuth() async {
@@ -155,7 +151,7 @@ extension Synchronizer {
                     .store(in: &cancellables)
 
                 NetworkMonitor.shared.onChange.sink { [weak self] in
-                    // Restart polling so a backed-off loop and its stale error don't outlive the network change
+                    // Re-check auth on a network change, the readiness it emits resets backoff and reconciles
                     self?.pausepol()
                     Task {
                         await self?.checkAuth()

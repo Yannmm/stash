@@ -20,9 +20,9 @@ extension Synchronizer {
         
         private let _strayError = PassthroughSubject<(String, Error)?, Never>()
         
-        var onArrive: AnyPublisher<Sidecar?, Never> { _onArrive.eraseToAnyPublisher() }
+        var onArrive: AnyPublisher<Void, Never> { _onArrive.eraseToAnyPublisher() }
         
-        private let _onArrive = PassthroughSubject<Sidecar?, Never>()
+        private let _onArrive = PassthroughSubject<Void, Never>()
         
         private let monitor = AiCloudContainerMonitor(filename: FileName.sidecar)
         
@@ -71,14 +71,7 @@ extension Synchronizer {
                 .compactMap { $0 }
                 .delay(for: .seconds(2), scheduler: RunLoop.main)
                 .sink { [weak self] _ in
-                    guard let self else { return }
-                    do {
-                        let data = try Data(contentsOf: try self.sidecarUrl())
-                        let sidecar = try JSONDecoder().decode(Sidecar.self, from: data)
-                        self._onArrive.send(sidecar)
-                    } catch {
-                        _strayError.send(("monitor iCloud container", error))
-                    }
+                    self?._onArrive.send(())
                 }
             monitor.start()
         }

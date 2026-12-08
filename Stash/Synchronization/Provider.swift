@@ -22,8 +22,8 @@ extension Synchronizer {
     }
     
     protocol RemoteProvider: Provider {
-        /// Remote sidecar observed by polling or monitoring, nil if absent on remote
-        var onArrive: AnyPublisher<Sidecar?, Never> { get }
+        /// Fires when the remote may have changed (poll tick or monitor event), the Synchronizer then reads the sidecar
+        var onArrive: AnyPublisher<Void, Never> { get }
         
         func send(document: Data, sidecar: Sidecar) async throws
         

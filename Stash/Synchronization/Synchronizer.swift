@@ -51,13 +51,18 @@ class Synchronizer {
     
     private let lane = Lane()
     
+    /// Backs off ticks after failed remote reads, only touched on `lane`
+    private var backoff: Backoff
+    
     private var remote: (any RemoteProvider)? {
         let a = _approach.value
         return providers[a] as? (any RemoteProvider)
     }
     
-    init(approach: Option, remoteProviders: [Option: any RemoteProvider], localProvider: LocalProvider, history: History = History()) {
+    /// - Parameter tickInterval: How often remotes tick, the base for backing off failed reads.
+    init(approach: Option, remoteProviders: [Option: any RemoteProvider], localProvider: LocalProvider, history: History = History(), tickInterval: Duration = .seconds(10)) {
         self._history = history
+        self.backoff = Backoff(interval: tickInterval)
         self._approach = CurrentValueSubject<Option, Never>(approach)
         self.remoteProviders = remoteProviders
         self.providers = remoteProviders.mapValues { $0 as any Provider }
@@ -139,6 +144,8 @@ class Synchronizer {
                 guard let self, let r = self.remote else { return }
                 let option = self._approach.value
                 self.lane.enqueue {
+                    // Provider came (back) online, e.g. sign-in, network change or retry: read right away
+                    self.backoff.reset()
                     let sidecar: Sidecar?
                     do {
                         sidecar = try await self._remoteSidecar(r)
@@ -160,17 +167,28 @@ class Synchronizer {
         
         _approach
             .removeDuplicates()
-            .map { [weak self] option -> AnyPublisher<(Option, any RemoteProvider, Sidecar?), Never> in
+            .map { [weak self] option -> AnyPublisher<(Option, any RemoteProvider), Never> in
                 guard let p = self?.remoteProviders[option] else {
                     return Empty().eraseToAnyPublisher()
                 }
-                return p.onArrive.map { (option, p, $0) }.eraseToAnyPublisher()
+                return p.onArrive.map { (option, p) }.eraseToAnyPublisher()
             }
             .switchToLatest()
-            .sink { [weak self] option, provider, remoteSidecar in
+            .sink { [weak self] option, provider in
                 guard let self else { return }
                 // Drop ticks while a reconcile is pending, the next tick retries
                 self.lane.enqueue(droppable: true) {
+                    // Read on the lane, not when the tick fired, so a push queued ahead can't make it stale
+                    guard self.backoff.allows(option) else { return }
+                    let remoteSidecar: Sidecar?
+                    do {
+                        remoteSidecar = try await self._remoteSidecar(provider)
+                        self.backoff.reset()
+                    } catch {
+                        self.backoff.failed(option)
+                        self._error.send(("get remote sidecar from \(option.description)", error))
+                        return
+                    }
                     // A healthy tick means sync has recovered, so drop the stale error
                     if await self.reconcile(option, provider: provider, remote: remoteSidecar), self._error.value != nil {
                         self._error.send(nil)
@@ -479,6 +497,44 @@ extension Synchronizer {
                 attr += rAttr
             }
             return attr.characters.isEmpty ? nil : attr
+        }
+    }
+}
+
+extension Synchronizer {
+    /// After `n` consecutive failed reads ticks are ignored for about `2^n` intervals (capped at 32), so an
+    /// offline remote isn't hit every tick. Not thread-safe, the Synchronizer only uses it on its lane.
+    struct Backoff {
+        let interval: Duration
+
+        private var failures = 0
+
+        private var option: Option?
+
+        private var until: ContinuousClock.Instant?
+
+        init(interval: Duration) {
+            self.interval = interval
+        }
+
+        /// Whether a tick from `option` should read now. Failures of another provider don't count.
+        func allows(_ option: Option, now: ContinuousClock.Instant = .now) -> Bool {
+            guard let until, self.option == option else { return true }
+            return now >= until
+        }
+
+        mutating func failed(_ option: Option, now: ContinuousClock.Instant = .now) {
+            if self.option != option { failures = 0 }
+            self.option = option
+            failures += 1
+            // Half an interval early, so the tick due at the end of the window isn't missed by jitter
+            until = now + interval * (1 << min(failures, 5)) - interval / 2
+        }
+
+        mutating func reset() {
+            failures = 0
+            option = nil
+            until = nil
         }
     }
 }

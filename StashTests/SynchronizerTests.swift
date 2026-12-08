@@ -14,7 +14,7 @@ struct ReconcileRuleTests {
 
     @Test func bothMissingDoesNothing() async {
         let h = SyncHarness()
-        h.remote.tick(nil)
+        h.remote.tick()
         await h.settle()
         #expect(h.log.mutations().isEmpty)
         #expect(h.local.storedSidecar.value == nil)
@@ -25,7 +25,7 @@ struct ReconcileRuleTests {
         let h = SyncHarness()
         let l = makeSidecar(10)
         h.local.seed(l, "local")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.remote.storedSidecar.value == l })
         #expect(h.remote.storedDocument.value == data("local"))
     }
@@ -97,7 +97,7 @@ struct ReconcileRuleTests {
     @Test func localSidecarWithoutDocumentIsNotPushed() async {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), nil)
-        h.remote.tick(nil)
+        h.remote.tick()
         await h.settle()
         #expect(h.log.mutations().isEmpty)
     }
@@ -126,7 +126,7 @@ struct ReconcileRuleTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "quota exceeded")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.hasError(containing: "quota exceeded") })
         #expect(h.local.html == "local")
         #expect(h.remote.storedSidecar.value == nil)
@@ -137,10 +137,10 @@ struct ReconcileRuleTests {
         let l = makeSidecar(20)
         h.local.seed(l, "local")
         h.remote.sendError.value = FakeError(message: "offline")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.log.all.contains("dropbox.sendFailed") })
         h.remote.sendError.value = nil
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.remote.storedSidecar.value == l })
     }
 
@@ -238,8 +238,8 @@ struct ApproachTests {
     @Test func localApproachIgnoresRemoteTicks() async {
         let h = SyncHarness(approach: .local)
         h.local.seed(makeSidecar(10), "local")
-        h.remote.tick(nil)
-        h.other.tick(nil)
+        h.remote.tick()
+        h.other.tick()
         await h.settle()
         #expect(h.log.mutations().isEmpty)
     }
@@ -393,6 +393,160 @@ struct SerializationTests {
     }
 }
 
+// MARK: - Stale ticks
+
+@Suite("Stale ticks")
+struct StaleTickTests {
+
+    /// Regression: a tick queued behind a save carried the remote sidecar read before the push,
+    /// so it pulled that old version over the save. Ticks now read the remote when they run.
+    @Test func tickQueuedBehindSaveReadsAfterThePush() async {
+        let h = SyncHarness()
+        let gate = Gate()
+        h.remote.documentGate = gate
+        // Newer than the save's sidecar, so reconciling against it would pull
+        h.remote.seed(makeSidecar(5_000), "old")
+        // Hold the lane with a readiness pull, queue a save, then a tick while remote still holds "old"
+        h.remote.setReady(true)
+        #expect(await eventually { h.log.all.contains("dropbox.document") })
+        h.sync.save(document: "<html>new</html>")
+        h.remote.tick()
+        gate.open()
+
+        #expect(await eventually { h.history.records.last?.outcome == .trivial(reason: "same sidecar") })
+        #expect(h.local.html == "<html>new</html>")
+        #expect(h.remote.storedSidecar.value == h.local.storedSidecar.value)
+        #expect(h.log.mutations().filter { $0.hasPrefix("copy") }.count == 1)
+        // The tick's read comes after the save's push
+        let ops = h.log.all
+        #expect(ops.lastIndex(of: "dropbox.sidecar")! > ops.lastIndex { $0.hasPrefix("send") }!)
+    }
+
+    @Test func tickAfterPushReconciles() async {
+        let h = SyncHarness()
+        h.sync.save(document: "<html>1</html>")
+        #expect(await eventually { h.remote.storedDocument.value == data("<html>1</html>") })
+        let r = makeSidecar(5_000)
+        h.remote.seed(r, "remote")
+        h.remote.tick()
+        #expect(await eventually { h.local.storedSidecar.value == r })
+        #expect(h.local.html == "remote")
+    }
+}
+
+// MARK: - Tick read failures
+
+@Suite("Tick read failures")
+struct TickReadFailureTests {
+
+    @Test func readFailureSurfacesError() async {
+        let h = SyncHarness()
+        h.remote.sidecarError.value = FakeError(message: "timeout")
+        h.remote.tick()
+        #expect(await eventually { h.hasError(containing: "timeout") })
+        #expect(await eventually { h.history.records.contains { $0.context == "get remote sidecar from Dropbox" } })
+        #expect(h.log.mutations().isEmpty)
+    }
+
+    @Test func ticksBackOffAfterReadFailure() async {
+        let h = SyncHarness()
+        h.remote.sidecarError.value = FakeError(message: "offline")
+        h.remote.tick()
+        #expect(await eventually { h.hasError(containing: "offline") })
+        for _ in 0..<5 {
+            h.remote.tick()
+            await h.settle(.milliseconds(30))
+        }
+        #expect(h.log.all.filter { $0 == "dropbox.sidecar" }.count == 1)
+    }
+
+    @Test func readinessResetsBackoff() async {
+        let h = SyncHarness()
+        h.remote.sidecarError.value = FakeError(message: "offline")
+        h.remote.tick()
+        #expect(await eventually { h.hasError(containing: "offline") })
+
+        h.remote.sidecarError.value = nil
+        let l = makeSidecar(20)
+        h.local.seed(l, "local")
+        h.remote.setReady(true)
+        #expect(await eventually { h.remote.storedSidecar.value == l })
+        h.remote.storedSidecar.value = nil
+        h.remote.tick()
+        #expect(await eventually { h.log.all.filter { $0.hasPrefix("send") }.count == 2 })
+    }
+}
+
+// MARK: - Backoff
+
+@Suite("Backoff")
+struct BackoffTests {
+
+    private let start = ContinuousClock.now
+
+    @Test func allowsUntilFailure() {
+        let b = Synchronizer.Backoff(interval: .seconds(10))
+        #expect(b.allows(.dropbox, now: start))
+    }
+
+    @Test func windowDoublesPerFailureAndCaps() {
+        var b = Synchronizer.Backoff(interval: .seconds(10))
+        b.failed(.dropbox, now: start)
+        #expect(!b.allows(.dropbox, now: start + .seconds(14)))
+        #expect(b.allows(.dropbox, now: start + .seconds(15)))
+        b.failed(.dropbox, now: start)
+        #expect(!b.allows(.dropbox, now: start + .seconds(34)))
+        #expect(b.allows(.dropbox, now: start + .seconds(35)))
+        for _ in 0..<10 { b.failed(.dropbox, now: start) }
+        #expect(b.allows(.dropbox, now: start + .seconds(315)))
+    }
+
+    @Test func otherProviderIsUnaffected() {
+        var b = Synchronizer.Backoff(interval: .seconds(10))
+        b.failed(.dropbox, now: start)
+        #expect(b.allows(.baidupan, now: start))
+    }
+
+    @Test func resetClears() {
+        var b = Synchronizer.Backoff(interval: .seconds(10))
+        b.failed(.dropbox, now: start)
+        b.reset()
+        #expect(b.allows(.dropbox, now: start))
+    }
+}
+
+// MARK: - Legacy sidecar dates
+
+@Suite("Legacy sidecar dates")
+struct LegacyDateTests {
+
+    private func json(_ seconds: Double) -> Data {
+        data(#"{"uid":"\#(UUID().uuidString)","timestamp":\#(seconds),"device":"d"}"#)
+    }
+
+    /// Regression: sidecars written as seconds since 1970 decoded 31 years late (2026 became 2057).
+    @Test func secondsSince1970IsRepaired() throws {
+        let s = try JSONDecoder().decode(Sidecar.self, from: json(1_796_660_324))
+        #expect(s.timestamp == Date(timeIntervalSince1970: 1_796_660_324))
+    }
+
+    @Test func secondsSince2001IsKept() throws {
+        let now = Date()
+        let s = try JSONDecoder().decode(Sidecar.self, from: json(now.timeIntervalSinceReferenceDate))
+        #expect(s.timestamp == now)
+    }
+
+    @Test func roundTripsUnchanged() throws {
+        let s = Sidecar.stamp()
+        #expect(try JSONDecoder().decode(Sidecar.self, from: JSONEncoder().encode(s)) == s)
+    }
+
+    @Test func historyVersionIsRepaired() throws {
+        let v = try JSONDecoder().decode(Synchronizer.History.Record.Version.self, from: json(1_796_660_324))
+        #expect(v.timestamp == Date(timeIntervalSince1970: 1_796_660_324))
+    }
+}
+
 // MARK: - Lane
 
 @Suite("Lane")
@@ -472,49 +626,23 @@ struct LaneTests {
 @Suite("Polling")
 struct PollingTests {
 
-    @Test func pollEmitsSidecarEveryTickEvenIfUnchanged() async throws {
-        let p = FakePoller()
-        let s = makeSidecar()
-        p.result.value = .success(s)
-        try await p.poll()
-        try await p.poll()
-        #expect(p.arrivals.value == [s, s])
-    }
-
-    @Test func pollEmitsNilWhenRemoteSidecarMissing() async throws {
-        let p = FakePoller()
-        p.result.value = .failure(SyncError.fileNotFound("sidecar"))
-        try await p.poll()
-        #expect(p.arrivals.value.count == 1)
-        #expect(p.arrivals.value.first! == nil)
-    }
-
-    @Test func pollRethrowsOtherErrors() async {
-        let p = FakePoller()
-        p.result.value = .failure(FakeError(message: "boom"))
-        await #expect(throws: FakeError.self) { try await p.poll() }
-        #expect(p.arrivals.value.isEmpty)
-    }
-
     @Test func loopTicksRepeatedly() async {
         let p = FakePoller()
-        p.result.value = .success(makeSidecar())
         p.startpol()
-        #expect(await eventually { p.arrivals.value.count >= 3 })
+        #expect(await eventually { p.ticks.value >= 3 })
         p.pausepol()
     }
 
     @Test func pauseStopsLoop() async {
         let p = FakePoller()
-        p.result.value = .success(makeSidecar())
         p.startpol()
-        #expect(await eventually { p.calls.value >= 1 })
+        #expect(await eventually { p.ticks.value >= 1 })
         p.pausepol()
         #expect(p.poltask == nil)
         try? await Task.sleep(for: .milliseconds(100))
-        let n = p.calls.value
+        let n = p.ticks.value
         try? await Task.sleep(for: .milliseconds(150))
-        #expect(p.calls.value == n)
+        #expect(p.ticks.value == n)
     }
 
     @Test func startIsIdempotent() async {
@@ -528,47 +656,12 @@ struct PollingTests {
 
     @Test func canRestartAfterPause() async {
         let p = FakePoller()
-        p.result.value = .success(makeSidecar())
         p.startpol()
         p.pausepol()
-        let n = p.calls.value
+        let n = p.ticks.value
         p.startpol()
-        #expect(await eventually { p.calls.value > n })
+        #expect(await eventually { p.ticks.value > n })
         p.pausepol()
-    }
-
-    @Test func errorsBackOffInsteadOfHotLooping() async {
-        let p = FakePoller()
-        p.result.value = .failure(FakeError(message: "offline"))
-        p.startpol()
-        try? await Task.sleep(for: .milliseconds(500))
-        p.pausepol()
-        // Delays 40, 80, 160, 320ms... a hot loop would be thousands of calls
-        #expect(p.calls.value >= 2)
-        #expect(p.calls.value <= 5)
-        #expect(p.errors.value.count == p.calls.value)
-    }
-
-    @Test func successResetsBackoff() async {
-        let p = FakePoller()
-        p.result.value = .failure(FakeError(message: "offline"))
-        p.startpol()
-        #expect(await eventually { p.errors.value.count >= 3 })
-        p.result.value = .success(makeSidecar())
-        #expect(await eventually { p.arrivals.value.count >= 1 })
-        let n = p.calls.value
-        try? await Task.sleep(for: .milliseconds(150))
-        p.pausepol()
-        // At the base 20ms interval, expect several more ticks
-        #expect(p.calls.value - n >= 3)
-    }
-
-    @Test func missingSidecarIsNotAnError() async {
-        let p = FakePoller()
-        p.startpol()
-        #expect(await eventually { p.arrivals.value.count >= 2 })
-        p.pausepol()
-        #expect(p.errors.value.isEmpty)
     }
 }
 
@@ -798,7 +891,7 @@ struct HistoryLoggingTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "quota exceeded")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { !only(h, "reconcile").isEmpty })
         #expect(try #require(only(h, "reconcile").first).outcome == .failure(message: "quota exceeded"))
     }
@@ -817,9 +910,9 @@ struct HistoryLoggingTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "quota exceeded")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.log.all.filter { $0 == "dropbox.sendFailed" }.count == 1 })
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.history.records.first?.counter == 2 })
         #expect(h.history.records.count == 1)
     }
@@ -827,7 +920,7 @@ struct HistoryLoggingTests {
     @Test func emptyDocumentSkipIsLogged() async throws {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
         #expect(try #require(only(h, "push to Dropbox").first).outcome == .trivial(reason: "local document is empty"))
     }
@@ -855,7 +948,7 @@ struct HistoryLoggingTests {
     @Test func noOpReconcilesAreLoggedAsCollapsedSkips() async throws {
         let h = SyncHarness()
         // Both missing
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { !only(h, "compare sidecars").isEmpty })
         #expect(try #require(only(h, "compare sidecars").first).noOpReason != nil)
         #expect(try #require(only(h, "compare sidecars").first).sidecar == nil)
@@ -956,7 +1049,7 @@ struct RetryTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "offline")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.hasError(containing: "offline") })
         #expect(h.hasError(containing: "Retry"))
     }
@@ -972,7 +1065,7 @@ struct RetryTests {
         let l = makeSidecar(20)
         h.local.seed(l, "local")
         h.remote.sendError.value = FakeError(message: "offline")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.hasError(containing: "offline") })
 
         h.remote.sendError.value = nil
@@ -1019,7 +1112,7 @@ struct RetryTests {
         h.remote.strayError("dropbox poll", FakeError(message: "timeout"))
         #expect(await eventually { h.hasError(containing: "timeout") })
 
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.descriptions.value.last.map { !$0.contains("timeout") } ?? false })
     }
 
@@ -1028,11 +1121,11 @@ struct RetryTests {
         let l = makeSidecar(20)
         h.local.seed(l, "local")
         h.remote.sendError.value = FakeError(message: "offline")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.hasError(containing: "offline") })
 
         h.remote.sendError.value = nil
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.remote.storedSidecar.value == l })
         #expect(await eventually { h.descriptions.value.last.map { !$0.contains("offline") } ?? false })
     }
@@ -1041,11 +1134,11 @@ struct RetryTests {
         let h = SyncHarness()
         h.local.seed(makeSidecar(20), "local")
         h.remote.sendError.value = FakeError(message: "quota exceeded")
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.hasError(containing: "quota exceeded") })
         let n = h.descriptions.value.count
 
-        h.remote.tick(nil)
+        h.remote.tick()
         #expect(await eventually { h.log.all.filter { $0 == "dropbox.sendFailed" }.count == 2 })
         await h.settle()
         // Never cleared in between, so no flicker

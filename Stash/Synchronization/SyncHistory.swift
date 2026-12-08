@@ -110,6 +110,18 @@ extension Synchronizer.History {
                 timestamp = sidecar.timestamp
                 device = sidecar.device
             }
+            
+            private enum CodingKeys: String, CodingKey {
+                case uid, timestamp, device
+            }
+            
+            /// Repairs versions logged with a mis-encoded sidecar date, see `Date.repairingLegacyEncoding`
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                uid = try c.decode(UUID.self, forKey: .uid)
+                timestamp = Date.repairingLegacyEncoding(try c.decode(Date.self, forKey: .timestamp))
+                device = try c.decode(String.self, forKey: .device)
+            }
         }
         
         let id: UUID
