@@ -143,7 +143,7 @@ class Synchronizer {
                     do {
                         sidecar = try await self._remoteSidecar(r)
                     } catch {
-                        self._error.send(("get remote sidecar due to rediness change", error))
+                        self._error.send(("get remote sidecar due to provider status change", error))
                         return
                     }
                     await self.reconcile(option, provider: r, remote: sidecar)

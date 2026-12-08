@@ -836,8 +836,8 @@ struct HistoryLoggingTests {
         let h = SyncHarness()
         h.remote.sidecarError.value = FakeError(message: "unauthorized")
         h.remote.setReady(true)
-        #expect(await eventually { !only(h, "get remote sidecar due to rediness change").isEmpty })
-        let e = try #require(only(h, "get remote sidecar due to rediness change").first)
+        #expect(await eventually { !only(h, "get remote sidecar due to provider status change").isEmpty })
+        let e = try #require(only(h, "get remote sidecar due to provider status change").first)
         #expect(e.outcome == .failure(message: "unauthorized"))
         #expect(e.sidecar == nil)
     }
