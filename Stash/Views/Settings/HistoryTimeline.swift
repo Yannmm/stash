@@ -11,8 +11,6 @@ struct HistoryTimeline: View {
 
     @State private var confirmingClear = false
 
-    @State private var expanded = Set<UUID>()
-
     var body: some View {
         VStack(spacing: 0) {
             toolbar
@@ -22,16 +20,28 @@ struct HistoryTimeline: View {
                                        systemImage: "clock.arrow.circlepath")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(viewModel.visibleRecords) { record in
-                    _Row(record: record, isExpanded: Binding(
-                        get: { expanded.contains(record.id) },
-                        set: { if $0 { expanded.insert(record.id) } else { expanded.remove(record.id) } }
-                    ))
+                Table(viewModel.visibleRecords) {
+                    TableColumn("Context") { _Context(record: $0) }
+                        .width(min: 160, ideal: 220)
+                    
+                    TableColumn("Extra Info") { _ExtraInfo(record: $0) }
+                        .width(min: 120, ideal: 240)
+
+                    TableColumn("Repeat Times") { _Counter(record: $0) }
+                        .width(min: 50, ideal: 80, max: 100)
+
+                    TableColumn("Latest Timestamp") { _Timestamp(record: $0) }
+                        .width(min: 140, ideal: 170)
+
+                    TableColumn("Version") { _Version(record: $0) }
+                        .width(min: 70, ideal: 80, max: 120)
+
+                    TableColumn("Device") { _Device(record: $0) }
+                        .width(min: 80, ideal: 120)
                 }
-                .listStyle(.inset)
             }
         }
-        .frame(minWidth: 480, minHeight: 360)
+        .frame(minWidth: 860, minHeight: 360)
         .alert("Sure to Clear Sync History?", isPresented: $confirmingClear) {
             Button("Cancel", role: .cancel) { }
             Button("Confirm", role: .destructive) {
@@ -44,7 +54,7 @@ struct HistoryTimeline: View {
 
     private var toolbar: some View {
         HStack {
-            Toggle("Failures only", isOn: $viewModel.failuresOnly)
+            Toggle("Show failures only", isOn: $viewModel.failuresOnly)
                 .toggleStyle(.checkbox)
             Spacer()
             Text("Kept for 10 days")
@@ -60,94 +70,80 @@ struct HistoryTimeline: View {
     }
 }
 
-private struct _Row: View {
+/// Absolute date/time; hover shows the first occurrence of a collapsed run.
+private struct _Timestamp: View {
     let record: Synchronizer.History.Record
 
-    @Binding var isExpanded: Bool
+    var body: some View {
+        Text(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))
+            .monospacedDigit()
+            .help(record.counter > 1
+                  ? "First: \(record.occurredAt.formatted(date: .abbreviated, time: .standard))"
+                  : "")
+    }
+}
 
-    private var failed: Bool { record.outcome.failed }
+/// "×N" badge for collapsed runs, red for failures, empty for a single operation.
+private struct _Counter: View {
+    let record: Synchronizer.History.Record
 
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            details
-                .padding(.vertical, 4)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: record.symbol)
-                    .foregroundStyle(failed ? Color.red : Color.secondary)
-                    .frame(width: 20)
-                Text(record.title)
-                    .foregroundStyle(failed ? Color.red : Color.primary)
-                    .lineLimit(1)
-                if record.counter > 1 {
-                    Text("×\(record.counter)")
-                        .font(.caption)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.red.opacity(0.15)))
-                }
-                Spacer()
-                RelativeTime(date: record.lastOccurredAt)
-                    .frame(minWidth: 80, alignment: .trailing)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var details: some View {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-            if let message = record.failureMessage {
-                detail("Error", message)
-            }
-            if let reason = record.noOpReason {
-                detail("No-op Reason", reason)
-            }
-            if record.counter > 1 {
-                detail("Occurrences", "\(record.occurredAt.formatted(date: .abbreviated, time: .standard)) – \(record.lastOccurredAt.formatted(date: .abbreviated, time: .standard))")
-            }
-            if let version = record.sidecar {
-                detail("Version", String(version.uid.uuidString.prefix(8)))
-                detail("Edited on", version.device)
-                detail("Edited at", version.timestamp.formatted(date: .abbreviated, time: .standard))
-            }
-            if !record.context.isEmpty {
-                detail("Context", record.context)
-            }
-        }
-        .font(.callout)
-        .textSelection(.enabled)
-    }
-
-    private func detail(_ label: String, _ value: String) -> some View {
-        GridRow {
-            Text(label)
-                .foregroundStyle(.secondary)
-                .gridColumnAlignment(.trailing)
-            Text(value)
+        if record.counter > 1 {
+            let tint = record.outcome.failed ? Color.red : Color.secondary
+            Text("×\(record.counter)")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(record.outcome.failed ? Color.red : Color.primary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(tint.opacity(0.15)))
         }
     }
 }
 
-/// Relative time, e.g. "2 min ago", absolute on hover.
-struct RelativeTime: View {
-    let date: Date
-
-    private static let formatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
+/// Outcome-prefixed context.
+private struct _Context: View {
+    let record: Synchronizer.History.Record
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            Text(Self.string(for: date, relativeTo: context.date))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(date.formatted(date: .abbreviated, time: .standard))
-        }
+        Text(record.title)
+            .foregroundStyle(record.outcome.failed ? Color.red : Color.primary)
+            .lineLimit(1)
+            .help(record.context)
     }
+}
 
-    static func string(for date: Date, relativeTo now: Date) -> String {
-        now.timeIntervalSince(date) < 60 ? "just now" : formatter.localizedString(for: date, relativeTo: now)
+/// Failure message or no-op reason, every line shown; the row grows to fit.
+private struct _ExtraInfo: View {
+    let record: Synchronizer.History.Record
+
+    var body: some View {
+        Text(record.detail ?? "-")
+            .foregroundStyle(record.outcome.failed ? Color.red : Color.secondary)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+    }
+}
+
+private struct _Version: View {
+    let record: Synchronizer.History.Record
+
+    var body: some View {
+        Text(record.sidecar.map { String($0.uid.uuidString.prefix(8)) } ?? "—")
+            .font(.callout.monospaced())
+            .foregroundStyle(record.sidecar == nil ? Color.secondary : Color.primary)
+            .help(record.sidecar.map { "\($0.uid.uuidString)\nEdited at \($0.timestamp.formatted(date: .abbreviated, time: .standard))" } ?? "")
+    }
+}
+
+private struct _Device: View {
+    let record: Synchronizer.History.Record
+
+    var body: some View {
+        Text(record.sidecar?.device ?? "—")
+            .foregroundStyle(record.sidecar == nil ? Color.secondary : Color.primary)
+            .lineLimit(1)
+            .help(record.sidecar?.device ?? "")
     }
 }

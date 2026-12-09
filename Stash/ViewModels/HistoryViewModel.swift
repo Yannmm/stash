@@ -70,4 +70,7 @@ extension Synchronizer.History.Record {
         guard case .trivial(let reason) = outcome else { return nil }
         return reason
     }
+
+    /// Failure message or no-op reason, nil for a plain success.
+    var detail: String? { failureMessage ?? noOpReason }
 }
