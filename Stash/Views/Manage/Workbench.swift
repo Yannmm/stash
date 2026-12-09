@@ -13,10 +13,6 @@ import UniformTypeIdentifiers
 extension ManageView {
     struct Workbench: View {
         @StateObject var viewModel: WorkbenchViewModel
-        @State private var presentBookmarkEditor = false
-        @State private var presentGroupEditor = false
-
-        private var parentId: UUID? { viewModel.addTarget }
 
         var body: some View {
             Sheet()
@@ -30,19 +26,24 @@ extension ManageView {
                             visibleCount: viewModel.rows.count,
                             hashtags: viewModel.hashtags,
                             hashtagFilter: $viewModel.hashtagFilter,
-                            presentBookmarkEditor: $presentBookmarkEditor,
-                            presentGroupEditor: $presentGroupEditor,
+                            creating: $viewModel.creating,
+                            onAdd: { viewModel.requestCreate($0) },
                             onDelete: { viewModel.requestDelete() })
                 }
-                .sheet(isPresented: $presentBookmarkEditor) {
-                    BookmarkEditor(viewModel: BookmarkEditorViewModel(mode: .create(parentId),
-                                                                      housekeeper: viewModel.housekeeper,
-                                                                      dominator: Dominator()))
-                    .frame(width: 400)
-                }
-                .sheet(isPresented: $presentGroupEditor) {
-                    GroupEditor(viewModel: GroupEditorViewModel(mode: .create(parentId),
-                                                                housekeeper: viewModel.housekeeper))
+                .sheet(item: $viewModel.creating) { request in
+                    SwiftUI.Group {
+                        switch request.type {
+                        case .bookmark:
+                            BookmarkEditor(viewModel: BookmarkEditorViewModel(mode: .create(request.parentId),
+                                                                              housekeeper: viewModel.housekeeper,
+                                                                              dominator: Dominator(),
+                                                                              onCreate: { [weak viewModel] in viewModel?.didCreate($0) }))
+                        case .directory:
+                            GroupEditor(viewModel: GroupEditorViewModel(mode: .create(request.parentId),
+                                                                        housekeeper: viewModel.housekeeper,
+                                                                        onCreate: { [weak viewModel] in viewModel?.didCreate($0) }))
+                        }
+                    }
                     .frame(width: 400)
                 }
                 .environmentObject(viewModel)
@@ -202,6 +203,19 @@ fileprivate extension ManageView.Workbench {
                                     .onTapGesture {
                                         viewModel.selection.clear()
                                     }
+                                    .contextMenu {
+                                        // #20: only when there are no entries at all; always creates at root.
+                                        if viewModel.isEmpty {
+                                            Button("New Bookmark") {
+                                                viewModel.requestCreate(.bookmark, parentId: nil)
+                                            }
+                                            .keyboardShortcut("n", modifiers: .command)
+                                            Button("New Group") {
+                                                viewModel.requestCreate(.directory, parentId: nil)
+                                            }
+                                            .keyboardShortcut("n", modifiers: [.shift, .command])
+                                        }
+                                    }
                             }
                             .frame(minHeight: gproxy.size.height)
                         }
@@ -304,55 +318,32 @@ fileprivate extension ManageView.Workbench {
         /// Finder-style list keys. Returns true when handled (the event is then swallowed,
         /// so e.g. ⌘A selects rows instead of reaching the main menu).
         private func handleKey(_ event: NSEvent) -> Bool {
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                .subtracting([.capsLock, .numericPad, .function])
-            let command = flags == .command
-            let plain = flags.isEmpty
-            switch event.keyCode {
-            case KeyCode.up, KeyCode.down:
-                let direction: WorkbenchSelection.Direction = event.keyCode == KeyCode.up ? .up : .down
-                if flags == .shift {
-                    viewModel.selection.extend(direction, in: viewModel.rowIds)
-                } else if plain {
-                    viewModel.selection.move(direction, in: viewModel.rowIds)
-                } else {
-                    return false
-                }
-                return true
-            case KeyCode.a where command:
+            guard let command = WorkbenchKeyCommand.command(keyCode: event.keyCode,
+                                                           modifiers: event.modifierFlags) else { return false }
+            switch command {
+            case .moveSelection(let direction):
+                viewModel.selection.move(direction, in: viewModel.rowIds)
+            case .extendSelection(let direction):
+                viewModel.selection.extend(direction, in: viewModel.rowIds)
+            case .selectAll:
                 viewModel.selection.selectAll(viewModel.rowIds)
-                return true
-            case KeyCode.delete where command, KeyCode.forwardDelete where command:
-                // ⌘⌫ only; plain ⌫ stays unbound to avoid accidental deletes.
-                viewModel.requestDelete()
-                return true
-            case KeyCode.space where plain:
-                viewModel.requestOpen()
-                return true
-            case KeyCode.escape where plain:
-                guard !viewModel.selection.isEmpty else { return false }
-                viewModel.selection.clear()
-                return true
-            case KeyCode.returnKey where plain, KeyCode.enter where plain:
+            case .newBookmark:
+                viewModel.requestCreate(.bookmark)
+            case .newGroup:
+                viewModel.requestCreate(.directory)
+            case .edit:
                 // Editing only makes sense for a single row.
                 guard let id = viewModel.selection.single else { return false }
                 editingId = id
-                return true
-            default:
-                return false
+            case .delete:
+                viewModel.requestDelete()
+            case .open:
+                viewModel.requestOpen()
+            case .clearSelection:
+                guard !viewModel.selection.isEmpty else { return false }
+                viewModel.selection.clear()
             }
-        }
-
-        private enum KeyCode {
-            static let a: UInt16 = 0
-            static let returnKey: UInt16 = 36
-            static let space: UInt16 = 49
-            static let delete: UInt16 = 51
-            static let escape: UInt16 = 53
-            static let enter: UInt16 = 76
-            static let forwardDelete: UInt16 = 117
-            static let down: UInt16 = 125
-            static let up: UInt16 = 126
+            return true
         }
     }
 }
@@ -584,6 +575,7 @@ fileprivate extension ManageView.Workbench {
                     Button("Delete \(menu.deleteCount) Items", role: .destructive) {
                         viewModel.requestDelete(menu.targets)
                     }
+                    .keyboardShortcut(.delete, modifiers: .command)
                 } else {
                     if row.actionable {
                         Button("Open") {
@@ -599,6 +591,7 @@ fileprivate extension ManageView.Workbench {
                         viewModel.selection.click(row.id)
                         presentEditor = true
                     }
+                    .keyboardShortcut("i", modifiers: .command)
                     Divider()
                     if row.entryType == .directory {
                         Button("Ungroup") {
@@ -608,6 +601,7 @@ fileprivate extension ManageView.Workbench {
                     Button("Delete", role: .destructive) {
                         viewModel.requestDelete([row.id])
                     }
+                    .keyboardShortcut(.delete, modifiers: .command)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in

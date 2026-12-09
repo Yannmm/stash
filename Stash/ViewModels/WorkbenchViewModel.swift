@@ -39,6 +39,10 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
     @Published var pendingDeletion: [UUID]?
     /// Bookmark ids awaiting "open many" confirmation.
     @Published var pendingOpen: [UUID]?
+    /// Create editor being shown (toolbar "Add", ⌘N / ⇧⌘N, empty-list menu).
+    @Published var creating: CreateRequest?
+    /// Just-created entry to select once `rows` reflects it, if it is visible then (#20).
+    private var pendingReveal: UUID?
     
     /// Opening more bookmarks than this at once asks for confirmation.
     static let openConfirmationThreshold = 10
@@ -153,16 +157,17 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
                                entryType: info.4)
                 }
                 .compactMap({ $0 })
-            return result
+            return (result, b)
         }
         .receive(on: DispatchQueue.main)
-        .sink(receiveValue: { [weak self] rows in
+        .sink(receiveValue: { [weak self] rows, entries in
             guard let self else { return }
             self.rows = rows
             // Search / tag filter / collapse / sync: keep only the selected rows still visible.
             var pruned = self.selection
             pruned.prune(to: rows.map(\.id))
             if pruned != self.selection { self.selection = pruned }
+            self._reveal(rows: rows, entries: entries)
         })
         .store(in: &_cancellables)
 
@@ -194,6 +199,37 @@ class WorkbenchViewModel: ObservableObject, CascadeJudge {
         return wrapper.selection
     }
     
+    /// No entries anywhere: the list offers "New Bookmark" / "New Group" on right-click (#20).
+    var isEmpty: Bool { housekeeper.storedEntries.isEmpty }
+
+    /// Shows the create editor for `type`, adding into `addTarget` (toolbar "Add", ⌘N / ⇧⌘N).
+    func requestCreate(_ type: EntryType) {
+        requestCreate(type, parentId: addTarget)
+    }
+
+    /// Shows the create editor for `type`, adding into `parentId` (nil = root).
+    func requestCreate(_ type: EntryType, parentId: UUID?) {
+        creating = CreateRequest(type: type, parentId: parentId)
+    }
+
+    /// Called by the create editor after a successful save. Saving changed `storedEntries`,
+    /// so the rows pipeline is guaranteed to emit again and `_reveal` decides there.
+    func didCreate(_ id: UUID) {
+        pendingReveal = id
+    }
+
+    /// Selects the pending new entry if visible. Once `rows` is computed from entries that contain it,
+    /// the decision is final: a hidden entry stays unselected even after the filter is cleared.
+    private func _reveal(rows: [Row], entries: [any Entry]) {
+        guard let id = pendingReveal else { return }
+        if rows.contains(where: { $0.id == id }) {
+            pendingReveal = nil
+            selection.click(id)
+        } else if entries.contains(where: { $0.id == id }) {
+            pendingReveal = nil
+        }
+    }
+
     /// Path bar: the single selected row's absolute path, else the sidebar group's path.
     var traceSegments: [TraceSegment] {        
         let id = selection.single ?? wrapper.selection
@@ -489,5 +525,14 @@ extension WorkbenchViewModel {
     enum Hierarchy {
         case child
         case descendant
+    }
+}
+
+extension WorkbenchViewModel {
+    struct CreateRequest: Identifiable, Equatable {
+        let id = UUID()
+        let type: EntryType
+        /// Captured when requested, so later selection changes don't move the new item.
+        let parentId: UUID?
     }
 }
