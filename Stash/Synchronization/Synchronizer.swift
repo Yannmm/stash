@@ -242,11 +242,10 @@ class Synchronizer {
                              sidecar: sidecar)
                 return
             }
-            let context = "send sidecar & document to \(option)"
             do {
-                try await push(provider: r, sidecar: sidecar, context: context)
+                try await push(provider: r, sidecar: sidecar, option: option)
             } catch {
-                _error.send((context, error))
+                _error.send(("send sidecar & document to \(option)", error))
             }
         }
     }
@@ -308,7 +307,7 @@ class Synchronizer {
     @discardableResult
     private func reconcile(_ option: Option, provider: any RemoteProvider, remote remoteSidecar: Sidecar?) async -> Bool {
         func _push(sidecar: Sidecar) async throws {
-            try await push(provider: provider, sidecar: sidecar, context: "push to \(option.description)")
+            try await push(provider: provider, sidecar: sidecar, option: option)
         }
 
         func _pull(sidecar: Sidecar) async throws {
@@ -363,17 +362,17 @@ class Synchronizer {
     }
     
     /// Pushes the local document with `sidecar` to `provider`, logging under `context`. Skips if the local document is missing or empty.
-    private func push(provider: any RemoteProvider, sidecar: Sidecar, context: String) async throws {
+    private func push(provider: any RemoteProvider, sidecar: Sidecar, option: Option) async throws {
         guard let d = try await _localDocument(), d.count > 0 else {
             _history.log(
-                context: context,
+                context: "push to \(option.description)",
                 outcome: .trivial(reason: "local document is empty"),
                 sidecar: sidecar)
             return
         }
         try await provider.send(document: d, sidecar: sidecar)
         _history.log(
-            context: context,
+            context: "push to \(option.description)",
             outcome: .success,
             sidecar: sidecar)
     }

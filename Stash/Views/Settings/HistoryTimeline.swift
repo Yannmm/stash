@@ -16,7 +16,7 @@ struct HistoryTimeline: View {
             toolbar
             Divider()
             if viewModel.visibleRecords.isEmpty {
-                ContentUnavailableView(viewModel.failuresOnly ? "No Failures" : "No Sync Activity Yet",
+                ContentUnavailableView(viewModel.failuresOnly ? "No Failures" : "No History Yet",
                                        systemImage: "clock.arrow.circlepath")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
