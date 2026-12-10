@@ -45,7 +45,7 @@ struct HistoryTimeline: View {
         .alert("Sure to Clear Sync History?", isPresented: $confirmingClear) {
             Button("Cancel", role: .cancel) { }
             Button("Confirm", role: .destructive) {
-                viewModel.clear()
+                Task { await viewModel.clear() }
             }
         } message: {
             Text("Sync history on this Mac will be removed. Your bookmarks remain intact.")
@@ -54,16 +54,20 @@ struct HistoryTimeline: View {
 
     private var toolbar: some View {
         HStack {
-            Toggle("Show failures only", isOn: $viewModel.failuresOnly)
+            Toggle("Failures Only", isOn: $viewModel.failuresOnly)
                 .toggleStyle(.checkbox)
             Spacer()
-            Text("Kept for 10 days")
-                .foregroundStyle(.secondary)
-                .font(.caption)
-            Button("Clear History…") {
+            if viewModel.clearing {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("Clearing History…")
+            }
+            Button("Clear") {
                 confirmingClear = true
             }
-            .disabled(viewModel.records.isEmpty)
+            .disabled(viewModel.clearing || viewModel.records.isEmpty)
+            Text("Kept for 10 Days")
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

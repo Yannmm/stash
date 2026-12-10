@@ -14,11 +14,14 @@ final class HistoryViewModel: ObservableObject {
 
     @Published var failuresOnly = false
 
-    private let onClear: () -> Void
+    /// True from `clear()` until the clear has run, which can wait behind queued sync work. See #56.
+    @Published private(set) var clearing = false
+
+    private let onClear: () async -> Void
 
     private var cancellables = Set<AnyCancellable>()
 
-    init(history: AnyPublisher<[Record], Never>, onClear: @escaping () -> Void) {
+    init(history: AnyPublisher<[Record], Never>, onClear: @escaping () async -> Void) {
         self.onClear = onClear
         history
             .map { Array($0.reversed()) }
@@ -33,8 +36,13 @@ final class HistoryViewModel: ObservableObject {
         failuresOnly ? records.filter { $0.outcome.failed } : records
     }
 
-    func clear() {
-        onClear()
+    /// Ignored while a clear is already pending.
+    @MainActor
+    func clear() async {
+        guard !clearing else { return }
+        clearing = true
+        await onClear()
+        clearing = false
     }
 }
 

@@ -979,8 +979,33 @@ struct HistoryLoggingTests {
         let h = SyncHarness()
         h.sync.save(document: "x")
         #expect(await eventually { !h.history.records.isEmpty })
-        h.sync.clearHistory()
-        #expect(await eventually { h.history.records.isEmpty })
+        await h.sync.clearHistory()
+        #expect(h.history.records.isEmpty)
+    }
+
+    /// Regression for #56: the clear waits behind in-flight sync work and only returns once it has run.
+    @Test func clearHistoryReturnsAfterQueuedWork() async {
+        let h = SyncHarness()
+        h.sync.save(document: "x")
+        #expect(await eventually { !h.history.records.isEmpty })
+        let gate = Gate()
+        h.remote.documentGate = gate
+        h.remote.seed(makeSidecar(5_000), "remote")
+        h.remote.setReady(true)
+        #expect(await eventually { h.log.all.contains("dropbox.document") })
+
+        let done = Locked(false)
+        let clearing = Task {
+            await h.sync.clearHistory()
+            done.value = true
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(!done.value)
+
+        gate.open()
+        await clearing.value
+        // The pull queued ahead logged first, then the clear wiped it
+        #expect(h.history.records.isEmpty)
     }
 }
 

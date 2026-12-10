@@ -83,7 +83,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             })
         
         self.historyViewModel = HistoryViewModel(history: synchronizer.history, onClear: {
-            synchronizer.clearHistory()
+            await synchronizer.clearHistory()
         })
         
         synchronizer.status.sink { status in

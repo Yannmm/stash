@@ -262,9 +262,14 @@ class Synchronizer {
         }
     }
     
-    /// Removes all sync history on this Mac.
-    func clearHistory() {
-        lane.enqueue { [self] in _history.clear() }
+    /// Removes all sync history on this Mac. Returns once the clear has run, which waits behind any queued sync work.
+    func clearHistory() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            lane.enqueue { [self] in
+                _history.clear()
+                c.resume()
+            }
+        }
     }
     
     /// Restarts the current remote provider: re-checks readiness, which triggers a fresh reconcile when ready.
