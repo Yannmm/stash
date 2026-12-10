@@ -21,9 +21,13 @@ provider's app folder (`/` on Dropbox and Baidu Pan, `Documents/` in the iCloud 
 ### Sidecar
 
 ```swift
-struct Sidecar { uid: UUID; timestamp: Date; prettyTimestamp: String?; device: String }
+struct Sidecar { format: Int; uid: UUID; timestamp: Date; prettyTimestamp: String?; device: String }
 ```
 
+- `format` is the sidecar format of the build that stamped it, copied unchanged on push/pull. `1` is
+  current (`timestamp` in seconds since 2001). A sidecar without the field (written up to 3.1.4) decodes as
+  `0`, legacy; only legacy sidecars get the seconds-since-1970 date repair (`Date.repairingLegacyEncoding`).
+  Readers ignore unknown keys, so older builds still read new sidecars.
 - `uid` identifies a **version**. A new uid is stamped by every local edit (`Sidecar.stamp()`), and copied
   unchanged on push/pull. Two sides with the same uid hold the same document.
 - `timestamp` is the wall-clock time of the edit on the editing device. It decides which side wins.
@@ -106,9 +110,9 @@ sidecar `Version` it concerns. `outcome` is one of:
 
 | Context | Logged when |
 |---------|-------------|
-| `push to <Provider>` / `pull from <Provider>` | A reconcile pushes or pulls (success or empty-document skip). |
+| `push to <Provider>` / `pull from <Provider>` | A reconcile pushes or pulls, or `save(document:)` pushes directly to the active remote (success or empty-document skip). |
 | `compare sidecars` | A reconcile finds nothing to do. |
-| `send sidecar & document to <option>` | `save(document:)` pushes directly to the active remote. |
+| `send sidecar & document to <option>` | Failure context when `save(document:)` fails to push. |
 | `local save sidecar & document` | `save(document:)` without a remote, or its local write fails. |
 | any error context | Every non-nil value sent to `_error` is logged as a `failure` under its context: `reconcile`, provider `strayError`s (poll / monitor), the readiness sidecar fetch, rotation, retry. |
 

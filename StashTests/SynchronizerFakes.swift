@@ -130,6 +130,16 @@ final class FakeRemote: Synchronizer.RemoteProvider, @unchecked Sendable {
     /// Simulates a poll tick, the Synchronizer then reads `storedSidecar`.
     func tick() { _onArrive.send(()) }
 
+    /// Ticks until `condition` holds. A tick is dropped while the previous one is still finishing on the
+    /// lane, even after its effects are visible, so a single tick right after waiting on one may not land.
+    func tick(until condition: @escaping () -> Bool) async -> Bool {
+        await eventually { [self] in
+            if condition() { return true }
+            tick()
+            return false
+        }
+    }
+
     func setReady(_ flag: Bool) { _readiness.send(.success(FakeReadiness(ready: flag))) }
 
     func setNotReady(_ error: Error) { _readiness.send(.failure(error)) }

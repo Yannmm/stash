@@ -1,10 +1,21 @@
 import Foundation
 
 struct Sidecar: Codable, Equatable {
+    /// Format of this sidecar, see `Sidecar.legacyFormat` and `Sidecar.currentFormat`.
+    /// Copied unchanged on push/pull like the rest of the version, so it tells which build stamped it.
+    let format: Int
     let uid: UUID
     let timestamp: Date
     let prettyTimestamp: String?
     let device: String
+
+    init(format: Int = Constant.currentFormat, uid: UUID, timestamp: Date, prettyTimestamp: String?, device: String) {
+        self.format = format
+        self.uid = uid
+        self.timestamp = timestamp
+        self.prettyTimestamp = prettyTimestamp
+        self.device = device
+    }
 
     static func stamp() -> Sidecar {
         let timestamp = Date()
@@ -21,15 +32,28 @@ struct Sidecar: Codable, Equatable {
     }
 }
 
+internal extension Sidecar {
+    enum Constant {
+        /// Sidecars written before the field existed (up to 3.1.4) and decoded without it.
+        static let legacyFormat = 0
+
+        /// Format stamped by this build: `timestamp` is seconds since 2001 (the default `Date` encoding).
+        static let currentFormat = 1
+    }
+}
+
 extension Sidecar {
     private enum CodingKeys: String, CodingKey {
-        case uid, timestamp, prettyTimestamp, device
+        case format, uid, timestamp, prettyTimestamp, device
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decodeIfPresent(Int.self, forKey: .format) ?? Constant.legacyFormat
         uid = try c.decode(UUID.self, forKey: .uid)
-        timestamp = Date.repairingLegacyEncoding(try c.decode(Date.self, forKey: .timestamp))
+        let raw = try c.decode(Date.self, forKey: .timestamp)
+        // Only legacy sidecars can carry the mis-encoded date
+        timestamp = format == Constant.legacyFormat ? Date.repairingLegacyEncoding(raw) : raw
         prettyTimestamp = try c.decodeIfPresent(String.self, forKey: .prettyTimestamp)
         device = try c.decode(String.self, forKey: .device)
     }

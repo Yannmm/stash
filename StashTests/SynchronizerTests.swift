@@ -140,8 +140,7 @@ struct ReconcileRuleTests {
         h.remote.tick()
         #expect(await eventually { h.log.all.contains("dropbox.sendFailed") })
         h.remote.sendError.value = nil
-        h.remote.tick()
-        #expect(await eventually { h.remote.storedSidecar.value == l })
+        #expect(await h.remote.tick { h.remote.storedSidecar.value == l })
     }
 
     @Test func pullFailureSurfacesErrorAndKeepsLocal() async {
@@ -163,8 +162,7 @@ struct ReconcileRuleTests {
 
         let l = makeSidecar(30)
         h.local.seed(l, "local")
-        h.remote.tick()
-        #expect(await eventually { h.history.records.contains { $0.context == "push to Dropbox" && $0.outcome == .success } })
+        #expect(await h.remote.tick { h.history.records.contains { $0.context == "push to Dropbox" && $0.outcome == .success } })
     }
 
     @Test func reconcileConvergesWithoutPingPong() async {
@@ -295,7 +293,7 @@ struct SaveTests {
         #expect(await eventually { h.remote.storedDocument.value == data("<html>1</html>") })
         #expect(h.local.html == "<html>1</html>")
         #expect(h.remote.storedSidecar.value == h.local.storedSidecar.value)
-        #expect(await eventually { h.history.records.contains { $0.context == "send sidecar & document to dropbox" && $0.outcome == .success } })
+        #expect(await eventually { h.history.records.contains { $0.context == "push to Dropbox" && $0.outcome == .success } })
     }
 
     @Test func saveOnLocalApproachOnlyWritesLocally() async {
@@ -472,8 +470,7 @@ struct TickReadFailureTests {
         h.remote.setReady(true)
         #expect(await eventually { h.remote.storedSidecar.value == l })
         h.remote.storedSidecar.value = nil
-        h.remote.tick()
-        #expect(await eventually { h.log.all.filter { $0.hasPrefix("send") }.count == 2 })
+        #expect(await h.remote.tick { h.log.all.filter { $0.hasPrefix("send") }.count == 2 })
     }
 }
 
@@ -539,6 +536,31 @@ struct LegacyDateTests {
     @Test func roundTripsUnchanged() throws {
         let s = Sidecar.stamp()
         #expect(try JSONDecoder().decode(Sidecar.self, from: JSONEncoder().encode(s)) == s)
+    }
+
+    @Test func missingFormatDecodesAsLegacy() throws {
+        let s = try JSONDecoder().decode(Sidecar.self, from: json(Date().timeIntervalSinceReferenceDate))
+        #expect(s.format == Sidecar.Constant.legacyFormat)
+    }
+
+    @Test func stampWritesCurrentFormat() throws {
+        let encoded = try JSONEncoder().encode(Sidecar.stamp())
+        let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["format"] as? Int == Sidecar.Constant.currentFormat)
+    }
+
+    /// A relayed sidecar keeps the format of the build that stamped it.
+    @Test func legacyFormatRoundTripsUnchanged() throws {
+        let s = Sidecar(format: Sidecar.Constant.legacyFormat, uid: UUID(), timestamp: Date(), prettyTimestamp: nil, device: "d")
+        #expect(try JSONDecoder().decode(Sidecar.self, from: JSONEncoder().encode(s)) == s)
+    }
+
+    /// Current-format dates are trusted as-is, the legacy repair never applies to them.
+    @Test func currentFormatIsNotRepaired() throws {
+        let raw = 1_796_660_324.0
+        let d = data(#"{"format":1,"uid":"\#(UUID().uuidString)","timestamp":\#(raw),"device":"d"}"#)
+        let s = try JSONDecoder().decode(Sidecar.self, from: d)
+        #expect(s.timestamp == Date(timeIntervalSinceReferenceDate: raw))
     }
 
     @Test func historyVersionIsRepaired() throws {
@@ -841,7 +863,7 @@ struct HistoryLoggingTests {
         await h.settle(.milliseconds(50))
         let e = h.history.records
         #expect(e.count == 1)
-        #expect(e.first?.context == "send sidecar & document to dropbox")
+        #expect(e.first?.context == "push to Dropbox")
         #expect(e.first?.outcome == .success)
         #expect(e.first?.sidecar?.uid == h.local.storedSidecar.value?.uid)
         #expect(e.first?.sidecar?.device == "test")
@@ -912,8 +934,7 @@ struct HistoryLoggingTests {
         h.remote.sendError.value = FakeError(message: "quota exceeded")
         h.remote.tick()
         #expect(await eventually { h.log.all.filter { $0 == "dropbox.sendFailed" }.count == 1 })
-        h.remote.tick()
-        #expect(await eventually { h.history.records.first?.counter == 2 })
+        #expect(await h.remote.tick { (h.history.records.first?.counter ?? 0) >= 2 })
         #expect(h.history.records.count == 1)
     }
 
@@ -956,11 +977,10 @@ struct HistoryLoggingTests {
         let s = makeSidecar(10)
         h.local.seed(s, "same")
         h.remote.seed(s, "same")
-        h.remote.tick()
-        // Ticks are droppable while a reconcile is pending, so let the first one land
-        #expect(await eventually { h.history.records.last?.outcome == .trivial(reason: "same sidecar") })
-        h.remote.tick()
-        #expect(await eventually { h.history.records.last?.counter == 2 })
+        #expect(await h.remote.tick { h.history.records.last?.outcome == .trivial(reason: "same sidecar") })
+        let rows = h.history.records.count
+        #expect(await h.remote.tick { (h.history.records.last?.counter ?? 0) >= 2 })
+        #expect(h.history.records.count == rows)
         let last = h.history.records.last
         #expect(last?.outcome == .trivial(reason: "same sidecar"))
         #expect(last?.sidecar == Entry.Version(s))
@@ -1150,8 +1170,7 @@ struct RetryTests {
         #expect(await eventually { h.hasError(containing: "offline") })
 
         h.remote.sendError.value = nil
-        h.remote.tick()
-        #expect(await eventually { h.remote.storedSidecar.value == l })
+        #expect(await h.remote.tick { h.remote.storedSidecar.value == l })
         #expect(await eventually { h.descriptions.value.last.map { !$0.contains("offline") } ?? false })
     }
 
@@ -1163,8 +1182,7 @@ struct RetryTests {
         #expect(await eventually { h.hasError(containing: "quota exceeded") })
         let n = h.descriptions.value.count
 
-        h.remote.tick()
-        #expect(await eventually { h.log.all.filter { $0 == "dropbox.sendFailed" }.count == 2 })
+        #expect(await h.remote.tick { h.log.all.filter { $0 == "dropbox.sendFailed" }.count >= 2 })
         await h.settle()
         // Never cleared in between, so no flicker
         #expect(h.descriptions.value.dropFirst(n - 1).allSatisfy { $0.contains("quota exceeded") })
@@ -1219,11 +1237,9 @@ struct TwoDeviceTests {
         #expect(await eventually { remote.log.all.contains("dropbox.sendFailed") })
 
         remote.sendError.value = nil
-        remote.tick()
-        // A pushes on this tick, B picks it up on the next one
-        #expect(await eventually { remote.storedDocument.value == data("offline A") })
-        remote.tick()
-        #expect(await eventually { localB.html == "offline A" })
+        // A pushes on a tick, B picks it up on a later one
+        #expect(await remote.tick { remote.storedDocument.value == data("offline A") })
+        #expect(await remote.tick { localB.html == "offline A" })
     }
 
     @Test func concurrentEditsLastWriterWins() async {
