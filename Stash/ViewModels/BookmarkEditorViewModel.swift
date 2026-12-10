@@ -37,8 +37,12 @@ class BookmarkEditorViewModel: ObservableObject {
     let housekeeper: Housekeeper
     let dominator: Dominator
     
-    init(mode: EntryEditor.Mode, housekeeper: Housekeeper, dominator: Dominator) {
+    /// Called with the new entry's id after a successful create.
+    private let onCreate: ((UUID) -> Void)?
+    
+    init(mode: EntryEditor.Mode, housekeeper: Housekeeper, dominator: Dominator, onCreate: ((UUID) -> Void)? = nil) {
         self.mode = mode
+        self.onCreate = onCreate
         self.housekeeper = housekeeper
         self.dominator = dominator
         
@@ -141,6 +145,7 @@ class BookmarkEditorViewModel: ObservableObject {
                     housekeeper.storedEntries.insert(b, at: 0)
                 }
                 try housekeeper.save()
+                onCreate?(b.id)
                 
             case .update(let eid):
                 guard var old = housekeeper.storedEntries.first(where: { $0.id == eid }) as? Bookmark else {

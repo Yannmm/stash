@@ -12,9 +12,9 @@ import Kingfisher
 @MainActor
 extension AppDelegate {
     
-    func generateMenu(from entries: [any Entry], history: [(any Entry, String)], collapseHistory: Bool, syncStatus: Synchronizer.Status?) -> NSMenu {
+    func generateMenu(from entries: [any Entry], recentlyVisited: [(any Entry, String)], collapseRecentlyVisited: Bool, syncStatus: Synchronizer.Status?) -> NSMenu {
         let menu = NSMenu()
-        addHistory(menu, history, collapseHistory)
+        addHistory(menu, recentlyVisited, collapseRecentlyVisited)
         addEntries(menu, entries)
         addGuide(menu, entries)
         addSyncStatus(menu, syncStatus)
@@ -34,9 +34,9 @@ extension AppDelegate {
         }
     }
 
-    private func addHistory(_ menu: NSMenu, _ history: [(any Entry, String)], _ collapseHistory: Bool ) {
+    private func addHistory(_ menu: NSMenu, _ history: [(any Entry, String)], _ collapseRecentlyVisited: Bool ) {
         if !history.isEmpty {
-            if collapseHistory {
+            if collapseRecentlyVisited {
                 let item = NSMenuItem(title: "Recently Visited", action: nil, keyEquivalent: "")
                 let image = NSImage(systemSymbolName: "clock.fill", accessibilityDescription: nil)
                 image?.isTemplate = true

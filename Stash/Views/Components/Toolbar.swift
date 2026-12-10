@@ -13,24 +13,29 @@ extension ManageView.Workbench {
         let title: String
         let groupCount: Int
         let bookmarkCount: Int
+        let selectedCount: Int
+        let visibleCount: Int
         let hashtags: [String]
         @Binding var hashtagFilter: String?
         
         // Editors are presented as sheets by the owner, not as popovers anchored to the toolbar item:
         // focusing a text field inside a toolbar popover re-enters SwiftUI's toolbar update and hangs the main thread.
-        @Binding var presentBookmarkEditor: Bool
-        @Binding var presentGroupEditor: Bool
+        @Binding var creating: WorkbenchViewModel.CreateRequest?
+        let onAdd: (EntryType) -> Void
+        let onDelete: () -> Void
         @Environment(\.dismissSearch) private var dismissSearch
         
         var body: some ToolbarContent {
             if #available(macOS 26.0, *) {
                 ToolbarItem(placement: .navigation) {
-                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount)
+                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount,
+                          selectedCount: selectedCount, visibleCount: visibleCount)
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
                 ToolbarItem(placement: .navigation) {
-                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount)
+                    Title(title: title, groupCount: groupCount, bookmarkCount: bookmarkCount,
+                          selectedCount: selectedCount, visibleCount: visibleCount)
                 }
             }
             
@@ -54,37 +59,38 @@ extension ManageView.Workbench {
                 
                 
                 Menu {
+                    // Shortcuts are hints only: a real `.keyboardShortcut` here would fire while the
+                    // search field is editing; ⌘N / ⇧⌘N are handled by the list (#20).
                     Button {
-                        presentBookmarkEditor = true
+                        onAdd(.bookmark)
                     } label: {
                         Label("Add Bookmark", systemImage: "link.badge.plus")
                     }
-                    .help("Add Bookmark")
+                    .help("Add Bookmark (⌘N)")
                     
                     Button {
-                        presentGroupEditor = true
+                        onAdd(.directory)
                     } label: {
                         Label("Add Group", systemImage: "folder.badge.plus")
                     }
-                    .help("Add Group")
+                    .help("Add Group (⇧⌘N)")
                 } label: {
                     Label("Add", systemImage: "plus.rectangle.on.rectangle")
                 }
                 .help("Add Item")
-                .onChange(of: presentBookmarkEditor) { _, isPresented in
-                    if !isPresented {
+                .onChange(of: creating == nil) { _, closed in
+                    if closed {
                         // Keep the toolbar search UI collapsed after the editor closes.
                         dismissSearch()
                         _clearFirstResponder()
                     }
                 }
-                .onChange(of: presentGroupEditor) { _, isPresented in
-                    if !isPresented {
-                        // Keep the toolbar search UI collapsed after the editor closes.
-                        dismissSearch()
-                        _clearFirstResponder()
-                    }
+                
+                Button(action: onDelete) {
+                    Label("Delete", systemImage: "trash")
                 }
+                .disabled(selectedCount == 0)
+                .help("Delete Selected Items (⌘⌫)")
                 
                 Menu {
                     Picker("Tag Filter", selection: $hashtagFilter) {
@@ -117,6 +123,8 @@ extension ManageView.Workbench {
             let title: String
             let groupCount: Int
             let bookmarkCount: Int
+            let selectedCount: Int
+            let visibleCount: Int
             
             var body: some View {
                 HStack {
@@ -131,6 +139,9 @@ extension ManageView.Workbench {
             }
             
             private var description: String {
+                if selectedCount > 1 {
+                    return "\(selectedCount) of \(visibleCount) selected"
+                }
                 if groupCount > 0 {
                     return "\(bookmarkCount) Bookmarks | \(groupCount) Groups"
                 } else {
