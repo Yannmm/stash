@@ -35,7 +35,8 @@ extension Synchronizer {
             load()
         }
         
-        func log(context: String, outcome: Record.Outcome, sidecar: Sidecar? = nil) {
+        /// `diff` is for successful transfers only, see `Diff`.
+        func log(context: String, outcome: Record.Outcome, sidecar: Sidecar? = nil, diff: Diff? = nil) {
             let at = now()
             let entry = Record(id: UUID(),
                                occurredAt: at,
@@ -43,7 +44,8 @@ extension Synchronizer {
                                counter: 1,
                                context: context,
                                outcome: outcome,
-                               sidecar: sidecar.map(Record.Version.init))
+                               sidecar: sidecar.map(Record.Version.init),
+                               diff: diff)
             var list = _records.value
             if let last = list.last, last.collapses(entry) {
                 list[list.count - 1].counter += 1
@@ -135,12 +137,15 @@ extension Synchronizer.History {
         let outcome: Outcome
         /// Latest sidecar
         let sidecar: Version?
+        /// What a successful push or pull changed in the replaced document, nil when not available
+        /// (other entries, the replaced side couldn't be read, or logged before #54)
+        var diff: Diff? = nil
         
-        /// Whether `other` repeats this entry, so they collapse into one row:
-        /// same context and outcome, and for non-failures also the same sidecar version.
+        /// Whether `other` repeats this entry, so they collapse into one row: same context and outcome,
+        /// and for skips also the same sidecar version. Successes never collapse, each transfer keeps its diff.
         func collapses(_ other: Record) -> Bool {
-            guard context == other.context, outcome == other.outcome else { return false }
-            // Failures are reported without a sidecar, a repeated success or skip must be about the same version
+            guard outcome != .success, context == other.context, outcome == other.outcome else { return false }
+            // Failures are reported without a sidecar, a repeated skip must be about the same version
             return outcome.failed || sidecar == other.sidecar
         }
     }

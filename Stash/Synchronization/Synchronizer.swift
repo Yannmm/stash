@@ -321,11 +321,14 @@ class Synchronizer {
                     sidecar: sidecar)
                 return
             }
+            // The local document this pull replaces, read before the copy
+            let existing = await Self.attempt { try await self._localDocument() }
             try await local.copy(document: d, sidecar: sidecar)
             _history.log(
                 context: "pull from \(option.description)",
                 outcome: .success,
-                sidecar: sidecar)
+                sidecar: sidecar,
+                diff: Self.diff(replacing: existing, with: d))
         }
         
         do {
@@ -370,11 +373,27 @@ class Synchronizer {
                 sidecar: sidecar)
             return
         }
+        // The remote document this push replaces. Only for the history diff, so a failed read never blocks the push
+        let existing = await Self.attempt { try await self._remoteDocument(provider) }
         try await provider.send(document: d, sidecar: sidecar)
         _history.log(
             context: "push to \(option.description)",
             outcome: .success,
-            sidecar: sidecar)
+            sidecar: sidecar,
+            diff: Self.diff(replacing: existing, with: d))
+    }
+
+    /// Like `try?` but keeps a nil result apart from a failure, which `try?` would flatten together.
+    private static func attempt<T>(_ body: () async throws -> T) async -> T? {
+        do { return try await body() } catch { return nil }
+    }
+
+    /// Diff for a transfer that replaced `existing` with `incoming`. `existing` is nil when it couldn't be
+    /// read, `.some(nil)` when that side had no document, which diffs as empty. See #54.
+    private static func diff(replacing existing: Data??, with incoming: Data) -> History.Diff? {
+        guard let existing else { return nil }
+        let old = existing.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return History.Diff.make(old: old, new: String(decoding: incoming, as: UTF8.self))
     }
 
     private func _localSidecar() async throws -> Sidecar? {

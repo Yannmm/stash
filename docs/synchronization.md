@@ -64,6 +64,7 @@ matching document to be in place.
 | `Polling` | `Polling.swift` | Mixin for remotes without push notifications (Dropbox, Baidu Pan). |
 | `Lane` | `Lane.swift` | Serial async queue so sync operations never interleave. |
 | `History` | `SyncHistory.swift` | Per-device log of sync operations at `sync_history.json`, kept 10 days, shown in the Sync History window (#43). |
+| `History.Diff` | `HistoryDiff.swift` | Line diff of a transfer's replaced and incoming document, stored with its history entry (#54). |
 | `ProviderReadiness` | `Readiness.swift` | Per-provider "can I sync now" state (auth, reachability) plus its UI description. |
 | `SyncError` | `SyncError.swift` | Errors. `fileNotFound` is special: callers treat it as "absent", not as failure. |
 
@@ -116,10 +117,26 @@ sidecar `Version` it concerns. `outcome` is one of:
 | `local save sidecar & document` | `save(document:)` without a remote, or its local write fails. |
 | any error context | Every non-nil value sent to `_error` is logged as a `failure` under its context: `reconcile`, provider `strayError`s (poll / monitor), the readiness sidecar fetch, rotation, retry. |
 
-Readiness changes themselves are not logged. Consecutive entries with the same context and outcome collapse into
-one row with a `counter`; for a success or `trivial` entry the sidecar version must match as well. The Sync History
-window shows each row with an outcome icon, its context, and on expand the error or no-op reason, occurrence span
-and version.
+Readiness changes themselves are not logged. Consecutive failures or `trivial` entries with the same context and
+outcome collapse into one row with a `counter`; for a `trivial` entry the sidecar version must match as well.
+Successes never collapse, each transfer keeps its own diff. The Sync History window shows each row with an outcome
+icon, its context, the error, no-op reason or diff size, occurrence span and version.
+
+#### Diff (#54)
+
+A successful `push to` / `pull from` entry carries a `diff`: a line diff (3 context lines, structured hunks, not
+unified text) from the document the transfer **replaced** (`−`) to the one it **brought in** (`+`).
+
+- **Pull**: local document before the copy → downloaded remote document.
+- **Push**: remote document → local document. The push downloads the remote document right before sending, one
+  extra download per push. If that read fails the push still goes ahead and the entry has no diff; a missing
+  remote document diffs as empty, so a first push shows every line as added.
+- Lines are compared exactly (`\r\n` counts as `\n`), computed on the `Lane` with the history write.
+- Above 20,000 lines in both documents together the diff is skipped (`tooLarge`). Stored line text is capped at
+  256 KB, the rest is counted in `omitted`; `added` / `removed` are always the true totals.
+- `diff` is nil for every other entry and for records logged before #54. It is pruned and cleared with its record.
+
+The Extra Info column shows `+N −M` (or "No changes" / "Diff too large"), clicking it opens the diff in a popover.
 
 `reconcile` takes the `provider` explicitly instead of reading the current approach, so if the user
 switches backend mid-operation, the sidecar and the document always come from the same provider.
@@ -231,7 +248,8 @@ If `pause`/`prepare` throws, the error is shown under the `retry <approach>` con
 - **Legacy sidecar dates.** Builds from `0054700` up to `7defd44` wrote the local sidecar date as seconds
   since 1970, which decodes 31 years late. `Sidecar` and history decoding treat any date past 2048 as that
   encoding and repair it.
-- **Poll cost.** Dropbox / Baidu Pan download the sidecar every 10 s while active.
+- **Poll cost.** Dropbox / Baidu Pan download the sidecar every 10 s while active. Each push also downloads the
+  remote document once, for the history diff.
 
 ## Testing
 
@@ -241,6 +259,7 @@ with a temporary `History` file. `FakeRemote.tick()` simulates a poll tick.
 
 `StashTests/SynchronizerTests.swift` covers every reconcile row and guard, the readiness trigger, approach
 switching, save and offline recovery, `Lane` ordering and dropping, the polling loop (backoff, pause,
-restart), `History` (persistence, pruning, collapsing), what each sync path logs to history, and two-device convergence.
+restart), `History` (persistence, pruning, collapsing), what each sync path logs to history (including each transfer's diff),
+and two-device convergence. `StashTests/HistoryDiffTests.swift` covers the diff itself.
 
 Run: `xcodebuild test -project Stash.xcodeproj -scheme Stash -destination 'platform=macOS' -only-testing:StashTests`

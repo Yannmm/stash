@@ -81,4 +81,12 @@ extension Synchronizer.History.Record {
 
     /// Failure message or no-op reason, nil for a plain success.
     var detail: String? { failureMessage ?? noOpReason }
+
+    /// Size of the transfer's diff, e.g. "+3 −1", nil when the record has none. See #54.
+    var diffSummary: String? {
+        guard let diff else { return nil }
+        if diff.tooLarge { return "Diff too large" }
+        if diff.isEmpty { return "No changes" }
+        return "+\(diff.added) −\(diff.removed)"
+    }
 }

@@ -786,6 +786,38 @@ struct HistoryTests {
         #expect(h.records[0].counter == 2)
     }
 
+    @Test func diffPersistsAndReloads() {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let diff = Synchronizer.History.Diff.make(old: "a\n", new: "b\n")
+        let h1 = Synchronizer.History(fileURL: url)
+        h1.log(context: "pull from Dropbox", outcome: .success, sidecar: makeSidecar(), diff: diff)
+        #expect(Synchronizer.History(fileURL: url).records.first?.diff == diff)
+    }
+
+    @Test func recordWithoutDiffFieldDecodes() throws {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        // Written by builds before #54
+        let json = #"[{"id":"\#(UUID().uuidString)","occurredAt":0,"lastOccurredAt":\#(Date().timeIntervalSinceReferenceDate),"counter":1,"context":"push to Dropbox","outcome":{"success":{}}}]"#
+        try Data(json.utf8).write(to: url)
+        let h = Synchronizer.History(fileURL: url)
+        #expect(h.records.count == 1)
+        #expect(h.records.first?.diff == nil)
+    }
+
+    @Test func successfulTransfersNeverCollapse() {
+        let url = tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let h = Synchronizer.History(fileURL: url)
+        let s = makeSidecar()
+        let empty = Synchronizer.History.Diff.make(old: "a", new: "a")
+        h.log(context: "push to Dropbox", outcome: .success, sidecar: s, diff: empty)
+        h.log(context: "push to Dropbox", outcome: .success, sidecar: s, diff: empty)
+        #expect(h.records.count == 2)
+        #expect(h.records.allSatisfy { $0.counter == 1 })
+    }
+
     @Test func differentVersionsDoNotCollapse() {
         let url = tempURL()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -995,6 +1027,91 @@ struct HistoryLoggingTests {
         #expect(h.history.records.isEmpty)
     }
 
+    // MARK: Diff (#54)
+
+    @Test func pullStoresDiffFromLocalToRemote() async throws {
+        let h = SyncHarness()
+        h.local.seed(makeSidecar(10), "a\nb\n")
+        h.remote.seed(makeSidecar(20), "a\nc\n")
+        h.remote.tick()
+        #expect(await eventually { !only(h, "pull from Dropbox").isEmpty })
+        let diff = try #require(only(h, "pull from Dropbox").first?.diff)
+        #expect(diff.hunks.flatMap(\.lines) == [
+            .init(kind: .context, text: "a"),
+            .init(kind: .removed, text: "b"),
+            .init(kind: .added, text: "c"),
+        ])
+    }
+
+    @Test func pullIntoEmptyLocalIsAllAdded() async throws {
+        let h = SyncHarness()
+        h.remote.seed(makeSidecar(20), "a\nb\n")
+        h.remote.tick()
+        #expect(await eventually { !only(h, "pull from Dropbox").isEmpty })
+        let diff = try #require(only(h, "pull from Dropbox").first?.diff)
+        #expect(diff.added == 2 && diff.removed == 0)
+    }
+
+    @Test func reconcilePushDownloadsRemoteAndStoresDiff() async throws {
+        let h = SyncHarness()
+        h.local.seed(makeSidecar(20), "a\nnew\n")
+        h.remote.seed(makeSidecar(10), "a\nold\n")
+        h.remote.tick()
+        #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
+        let diff = try #require(only(h, "push to Dropbox").first?.diff)
+        #expect(diff.hunks.flatMap(\.lines) == [
+            .init(kind: .context, text: "a"),
+            .init(kind: .removed, text: "old"),
+            .init(kind: .added, text: "new"),
+        ])
+        // The remote document was read before it was replaced
+        let ops = h.log.all
+        #expect(ops.firstIndex(of: "dropbox.document")! < ops.firstIndex { $0.hasPrefix("send") }!)
+    }
+
+    @Test func savePushStoresDiffAgainstRemote() async throws {
+        let h = SyncHarness()
+        h.remote.seed(makeSidecar(-5_000), "old\n")
+        h.sync.save(document: "new\n")
+        #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
+        let diff = try #require(only(h, "push to Dropbox").first?.diff)
+        #expect(diff.added == 1 && diff.removed == 1)
+    }
+
+    @Test func pushToEmptyRemoteIsAllAdded() async throws {
+        let h = SyncHarness()
+        h.local.seed(makeSidecar(20), "a\nb\n")
+        h.remote.tick()
+        #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
+        let diff = try #require(only(h, "push to Dropbox").first?.diff)
+        #expect(diff.added == 2 && diff.removed == 0)
+    }
+
+    @Test func failedPrePushDownloadStillPushesWithoutDiff() async throws {
+        let h = SyncHarness()
+        h.local.seed(makeSidecar(20), "local")
+        h.remote.seed(makeSidecar(10), "remote")
+        h.remote.documentError.value = FakeError(message: "network down")
+        h.remote.tick()
+        #expect(await eventually { h.remote.storedDocument.value == data("local") })
+        #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
+        let e = try #require(only(h, "push to Dropbox").first)
+        #expect(e.outcome == .success)
+        #expect(e.diff == nil)
+        #expect(only(h, "reconcile").isEmpty)
+    }
+
+    @Test func failuresAndSkipsCarryNoDiff() async {
+        let h = SyncHarness()
+        h.local.seed(makeSidecar(20), "")
+        h.remote.tick()
+        #expect(await eventually { !only(h, "push to Dropbox").isEmpty })
+        h.local.seed(makeSidecar(30), "x")
+        h.remote.sendError.value = FakeError(message: "quota exceeded")
+        #expect(await h.remote.tick { !only(h, "reconcile").isEmpty })
+        #expect(h.history.records.allSatisfy { $0.diff == nil })
+    }
+
     @Test func clearHistory() async {
         let h = SyncHarness()
         h.sync.save(document: "x")
@@ -1010,9 +1127,11 @@ struct HistoryLoggingTests {
         #expect(await eventually { !h.history.records.isEmpty })
         let gate = Gate()
         h.remote.documentGate = gate
+        // The save's push already read the remote document once, wait for the pull's read
+        let reads = h.log.all.filter { $0 == "dropbox.document" }.count
         h.remote.seed(makeSidecar(5_000), "remote")
         h.remote.setReady(true)
-        #expect(await eventually { h.log.all.contains("dropbox.document") })
+        #expect(await eventually { h.log.all.filter { $0 == "dropbox.document" }.count > reads })
 
         let done = Locked(false)
         let clearing = Task {

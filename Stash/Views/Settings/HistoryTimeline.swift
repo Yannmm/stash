@@ -117,8 +117,33 @@ private struct _Context: View {
     }
 }
 
-/// Failure message or no-op reason, every line shown; the row grows to fit.
+/// Failure message, no-op reason or, for a transfer, its diff size opening the diff; the row grows to fit.
 private struct _ExtraInfo: View {
+    let record: Synchronizer.History.Record
+
+    @State private var showingDiff = false
+
+    var body: some View {
+        if let diff = record.diff, let summary = record.diffSummary {
+            if diff.hunks.isEmpty {
+                Text(summary)
+                    .foregroundStyle(.secondary)
+            } else {
+                Button(summary) { showingDiff = true }
+                    .buttonStyle(.link)
+                    .monospacedDigit()
+                    .help("Show what this transfer changed")
+                    .popover(isPresented: $showingDiff, arrowEdge: .trailing) {
+                        HistoryDiffView(diff: diff)
+                    }
+            }
+        } else {
+            _Detail(record: record)
+        }
+    }
+}
+
+private struct _Detail: View {
     let record: Synchronizer.History.Record
 
     var body: some View {

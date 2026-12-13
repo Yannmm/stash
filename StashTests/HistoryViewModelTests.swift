@@ -49,4 +49,30 @@ struct HistoryViewModelTests {
         #expect(calls.value == 1)
         #expect(!vm.clearing)
     }
+
+    // MARK: Diff summary (#54)
+
+    typealias Diff = Synchronizer.History.Diff
+
+    private func record(_ outcome: Synchronizer.History.Record.Outcome = .success, diff: Diff?) -> Synchronizer.History.Record {
+        Synchronizer.History.Record(id: UUID(), occurredAt: .now, lastOccurredAt: .now, counter: 1,
+                                    context: "pull from Dropbox", outcome: outcome, sidecar: nil, diff: diff)
+    }
+
+    @Test func summaryCountsAddedAndRemovedLines() {
+        #expect(record(diff: Diff.make(old: "a\nb\n", new: "c\n")).diffSummary == "+1 −2")
+    }
+
+    @Test func summaryForIdenticalDocuments() {
+        #expect(record(diff: Diff.make(old: "a", new: "a")).diffSummary == "No changes")
+    }
+
+    @Test func summaryForTooLargeDiff() {
+        let big = Array(repeating: "a", count: 20_001).joined(separator: "\n")
+        #expect(record(diff: Diff.make(old: big, new: "")).diffSummary == "Diff too large")
+    }
+
+    @Test func noSummaryWithoutDiff() {
+        #expect(record(diff: nil).diffSummary == nil)
+    }
 }
