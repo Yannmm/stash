@@ -40,6 +40,31 @@ enum ViewHelper {
             }
         }
     }
+
+    /// `icon(_:side:)` for one-shot snapshots such as drag previews.
+    ///
+    /// `KFImage` loads in `onAppear` and draws nothing until the result lands. A preview snapshotted
+    /// before that, as the first `onDrag` preview is, comes out without its favicon. So favicons here
+    /// are read synchronously from the memory cache the visible row already filled, falling back to
+    /// the letter favicon, and drawn as a plain `Image`.
+    @MainActor @ViewBuilder
+    static func snapshotIcon(_ icon: Icon?, side: CGFloat) -> some View {
+        if case .favicon(let url) = icon {
+            Image(nsImage: cachedFavicon(url) ?? NSImage.drawFavicon(from: url.firstDomainLetter))
+                .resizable()
+                .frame(width: side, height: side)
+        } else {
+            self.icon(icon, side: side)
+        }
+    }
+
+    /// The favicon `icon(_:side:)` cached for `url`, if it is in memory. Same processor, so same cache key.
+    static func cachedFavicon(_ url: URL) -> NSImage? {
+        ImageCache.default.retrieveImageInMemoryCache(
+            forKey: url.cacheKey,
+            options: [.processor(DefaultImageProcessor.default |> EmptyFaviconReplacer(url: url))]
+        )
+    }
 }
 
 struct HeightSignal: PreferenceKey {

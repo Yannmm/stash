@@ -522,7 +522,7 @@ fileprivate extension ManageView.Workbench {
                                 .font(.system(size: 14))
                                 .foregroundStyle(.primary)
                         } else {
-                            ViewHelper.icon(row.icon, side: 16)
+                            ViewHelper.snapshotIcon(row.icon, side: 16)
                             Text(row.title)
                                 .font(.system(size: 14))
                                 .foregroundStyle(.primary)
