@@ -102,6 +102,7 @@ struct RowFrameKey: PreferenceKey {
 fileprivate extension ManageView.Workbench {
     private struct Sheet: View {
         @EnvironmentObject var viewModel: WorkbenchViewModel
+        @EnvironmentObject private var dragSession: DragSession
         @State private var drag: WorkbenchViewModel.Row?
         /// Ids being dragged, in visual order (topmost only). More than one for a multi-row drag.
         @State private var dragIds: [UUID] = []
@@ -158,6 +159,7 @@ fileprivate extension ManageView.Workbench {
                                                 onDrop: { id, subjectId, position in
                                                     let ids = dragIds.count > 1 ? dragIds : [subjectId]
                                                     dragIds = []
+                                                    dragSession.end()
                                                     // #49: `_propose` already forbids this; guard in case AppKit still delivers the drop.
                                                     guard !viewModel.filtering else {
                                                         dragTarget = nil
@@ -420,6 +422,8 @@ fileprivate extension ManageView.Workbench {
         @State private var dragPosition: DragPosition? = nil
         private var hasIndicator: Bool { _propose(dragPosition)?.operation == .move }
         private var height: CGFloat { Constant.rowHeight }
+        @EnvironmentObject private var dragSession: DragSession
+        @State private var dragAnchor = DragAnchor()
         
         @State private var presentContextMenu = false
         @State private var presentUngroupAlert: Bool = false
@@ -489,6 +493,7 @@ fileprivate extension ManageView.Workbench {
                 }
                 .frame(width: 400)
             }
+            .trackingDragAnchor($dragAnchor)
             .onDrag {
                 drag = row
                 if let multiMenu {
@@ -499,8 +504,9 @@ fileprivate extension ManageView.Workbench {
                     if !isSelected { viewModel.selection.click(row.id) }
                     dragIds = [row.id]
                 }
-                return NSItemProvider(object: row.id.uuidString as NSString)
+                return dragSession.begin(.workbench, primaryId: row.id, ids: dragIds)
             } preview: {
+                CursorAnchoredDragPreview(anchor: dragAnchor) {
                 HStack(spacing: 8) {
                     if let multiMenu {
                         Image(systemName: "square.stack.3d.up.fill")
@@ -520,6 +526,7 @@ fileprivate extension ManageView.Workbench {
                 .background(Color.accentColor)
                 .cornerRadius(6)
                 .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+                }
             }
             .onDrop(of: [UTType.plainText], delegate: Dropper(
                 id: row.id,
@@ -624,6 +631,10 @@ fileprivate extension ManageView.Workbench {
         }
         
         private func _propose(_ position: DragPosition?) -> DropProposal? {
+            // #53: Sidebar groups can't be dropped onto the Workbench.
+            if dragSession.current?.source == .sidebar {
+                return DropProposal(operation: .forbidden)
+            }
             guard let position = position, let drag = drag else { return nil }
 
             // #49: hidden rows sit between visible ones, so no drop is predictable while filtered.

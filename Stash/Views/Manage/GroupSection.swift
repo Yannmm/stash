@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 extension ManageView.Sidebar {
     struct GroupSection: View {
         @EnvironmentObject var viewModel: SidebarViewModel
+        @EnvironmentObject var dragSession: DragSession
         let proxy: ScrollViewProxy
         @State private var drag: SidebarViewModel.Row?
         
@@ -39,7 +40,13 @@ extension ManageView.Sidebar {
                                 viewModel.wrapper.selection = row.id
                             },
                             onDrop: { id, subjectId, position in
+                                dragSession.end()
                                 viewModel.move(subjectId, relativeTo: id, position: position)
+                                _version += 1
+                                dragTarget = nil
+                            },
+                            onDropInto: { ids in
+                                viewModel.move(ids, into: row.id)
                                 _version += 1
                                 dragTarget = nil
                             },
@@ -81,14 +88,28 @@ extension ManageView.Sidebar.GroupSection {
         let onToggleExpansion: () -> Void
         let onTap: () -> Void
         let onDrop: (UUID, UUID, DragPosition) -> Void
+        /// A Workbench drag dropped into this group (#53).
+        let onDropInto: ([UUID]) -> Void
         let onDelete: (UUID) -> Void
         let onUngroup: (UUID) -> Void
         let cascade: (UUID, UUID) -> CascadeOrder
         private var height: CGFloat { Constant.rowHeight }
         
         @State private var dragPosition: DragPosition? = nil
-        private var hasIndicator: Bool { _propose(dragPosition)?.operation == .move }
+        private var hasIndicator: Bool {
+            if let ids = _workbenchDragIds {
+                return dragPosition == .in && viewModel.canMove(ids, into: row.id)
+            }
+            return _propose(dragPosition)?.operation == .move
+        }
+        /// Ids of a Workbench drag in flight, if any (#53).
+        private var _workbenchDragIds: [UUID]? {
+            guard let current = dragSession.current, current.source == .workbench else { return nil }
+            return current.ids
+        }
+        @EnvironmentObject private var dragSession: DragSession
         @State private var expandTask: Task<Void, Never>? = nil
+        @State private var dragAnchor = DragAnchor()
         
         @State private var presentEditor = false
         @State private var presentDeletionAlert = false
@@ -161,11 +182,12 @@ extension ManageView.Sidebar.GroupSection {
             .onTapGesture {
                 onTap()
             }
+            .trackingDragAnchor($dragAnchor)
             .onDrag {
                 drag = row
-                return NSItemProvider(object: row.id.uuidString as NSString)
+                return dragSession.begin(.sidebar, primaryId: row.id, ids: [row.id])
             } preview: {
-                // Drag preview
+                CursorAnchoredDragPreview(anchor: dragAnchor) {
                 HStack(spacing: 8) {
                     // TODO: reuse Image
                     Image(systemName: image)
@@ -181,15 +203,25 @@ extension ManageView.Sidebar.GroupSection {
                 .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
                 .cornerRadius(6)
                 .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+                }
             }
-            .onDrop(of: [UTType.plainText], delegate: Dropper(
-                id: row.id,
-                drag: $drag,
-                dragPosition: $dragPosition,
-                rowHeight: height,
-                expanded: row.expanded,
-                onDrop: onDrop,
-                propose: _propose
+            .onDrop(of: [UTType.plainText], delegate: SidebarDropper(
+                session: dragSession,
+                reorder: Dropper(
+                    id: row.id,
+                    drag: $drag,
+                    dragPosition: $dragPosition,
+                    rowHeight: height,
+                    expanded: row.expanded,
+                    onDrop: onDrop,
+                    propose: _propose
+                ),
+                into: IntoDropper(
+                    session: dragSession,
+                    dragPosition: $dragPosition,
+                    isValid: { viewModel.canMove($0, into: row.id) },
+                    onDrop: onDropInto
+                )
             ))
             .onChange(of: dragPosition) { oldValue, newValue in
                 handleDragPositionChange(newValue)
@@ -268,10 +300,10 @@ extension ManageView.Sidebar.GroupSection {
             // 2. The row has children (groupCount > 0)
             // 3. The row is not already expanded
             // 4. We're actually dragging something (not self)
+            let dragging = _workbenchDragIds != nil || (drag != nil && drag?.id != row.id)
             guard position == .in,
                   row.groupCount > 0,
-                  let drag = drag,
-                  drag.id != row.id else {
+                  dragging else {
                 return
             }
             
@@ -355,5 +387,31 @@ extension ManageView.Sidebar.GroupSection {
             static let cornerRadius: CGFloat = 6
             static let leadingGap: CGFloat = 16
         }
+    }
+}
+
+/// Routes a Sidebar row's drop events: Workbench drags go "into" the group (#53),
+/// everything else keeps the Sidebar's own before/in/after reorder.
+private struct SidebarDropper: DropDelegate {
+    let session: DragSession
+    let reorder: Dropper<SidebarViewModel.Row>
+    let into: IntoDropper
+
+    private var fromWorkbench: Bool { session.current?.source == .workbench }
+
+    func dropEntered(info: DropInfo) {
+        fromWorkbench ? into.dropEntered(info: info) : reorder.dropEntered(info: info)
+    }
+
+    func dropExited(info: DropInfo) {
+        fromWorkbench ? into.dropExited(info: info) : reorder.dropExited(info: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        fromWorkbench ? into.dropUpdated(info: info) : reorder.dropUpdated(info: info)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        fromWorkbench ? into.performDrop(info: info) : reorder.performDrop(info: info)
     }
 }

@@ -99,4 +99,69 @@ struct BlockMoveTests {
         #expect(inResult.map(\.id) == [g1, b1, g2, b2, g3, b3, b4])
         #expect(inResult.first { $0.id == b3 }?.parentId == g3)
     }
+
+    // MARK: - Move into (Workbench → Sidebar group, #53)
+
+    @Test func intoPutsOutsidersFirstInGivenOrder() throws {
+        let result = try #require(moved(BlockMove.applyInto([b3, b1], group: g3, in: entries)))
+        #expect(children(of: g3, in: result) == [b3, b1, b4])
+        #expect(children(of: g1, in: result) == [g2])
+        #expect(children(of: nil, in: result) == [g1, g3])
+    }
+
+    @Test func intoLeavesExistingChildrenInPlace() throws {
+        // g1 children: [b1, g2]. g2 is already there; only b3 is incoming.
+        let result = try #require(moved(BlockMove.applyInto([g2, b3], group: g1, in: entries)))
+        #expect(children(of: g1, in: result) == [b3, b1, g2])
+    }
+
+    @Test func intoWhenAllAlreadyDirectChildrenIsRefused() {
+        guard case .refused = BlockMove.applyInto([g2, b1], group: g1, in: entries) else {
+            Issue.record("expected refusal"); return
+        }
+        guard case .refused = BlockMove.applyInto([b4], group: g3, in: entries) else {
+            Issue.record("expected refusal for single item onto its own group"); return
+        }
+    }
+
+    @Test func intoOwnSubtreeIsRefused() {
+        // g1 into its own subgroup g2, alongside a valid b3: whole drop refused.
+        guard case .refused = BlockMove.applyInto([g1, b3], group: g2, in: entries) else {
+            Issue.record("expected refusal into own subgroup"); return
+        }
+        guard case .refused = BlockMove.applyInto([g3], group: g3, in: entries) else {
+            Issue.record("expected refusal into itself"); return
+        }
+    }
+
+    @Test func intoDedupesSelectedDescendants() throws {
+        // g1 and its child b1 both dragged: only g1 moves, b1 stays inside it.
+        let result = try #require(moved(BlockMove.applyInto([g1, b1], group: g3, in: entries)))
+        #expect(children(of: g3, in: result) == [g1, b4])
+        #expect(children(of: g1, in: result) == [b1, g2])
+    }
+
+    @Test func intoMovesNestedItemUpToBeFirstChild() throws {
+        // b2 lives in g1 › g2; dropping it on g1 repositions it at the top of g1.
+        let result = try #require(moved(BlockMove.applyInto([b2], group: g1, in: entries)))
+        #expect(children(of: g1, in: result) == [b2, b1, g2])
+        #expect(children(of: g2, in: result).isEmpty)
+    }
+
+    @Test func intoBookmarkIsRefused() {
+        guard case .refused = BlockMove.applyInto([b1], group: b3, in: entries) else {
+            Issue.record("expected refusal"); return
+        }
+    }
+
+    @Test func intoValidityAgreesWithApply() {
+        #expect(BlockMove.isValidInto([b3, b1], group: g3, in: entries))
+        #expect(BlockMove.isValidInto([g2, b3], group: g1, in: entries))
+        #expect(BlockMove.isValidInto([b2], group: g1, in: entries))
+        #expect(!BlockMove.isValidInto([g2, b1], group: g1, in: entries))
+        #expect(!BlockMove.isValidInto([g1, b1], group: g1, in: entries))
+        #expect(!BlockMove.isValidInto([g1, b3], group: g2, in: entries))
+        #expect(!BlockMove.isValidInto([b1], group: b3, in: entries))
+        #expect(!BlockMove.isValidInto([], group: g3, in: entries))
+    }
 }

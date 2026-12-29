@@ -75,6 +75,17 @@ extension CascadeJudge {
         move([subjectId], relativeTo: anchorId, position: position)
     }
 
+    /// Whether `ids` may be moved into `groupId` (Workbench → Sidebar drop, #53).
+    func canMove(_ ids: [UUID], into groupId: UUID) -> Bool {
+        BlockMove.isValidInto(ids, group: groupId, in: entries)
+    }
+
+    /// Moves `ids` into `groupId`: entries not yet its direct children go first, in the given order. Single write.
+    func move(_ ids: [UUID], into groupId: UUID) {
+        guard case .moved(let result) = BlockMove.applyInto(ids, group: groupId, in: entries) else { return }
+        update(result)
+    }
+
     /// Moves `ids` (in visual order) as one block, with a single write. Does nothing if the move is refused or changes nothing.
     func move(_ ids: [UUID], relativeTo anchorId: UUID, position: DragPosition) {
         guard case .moved(let result) = BlockMove.apply(ids, anchor: anchorId, position: position, in: entries) else { return }
