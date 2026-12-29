@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 extension ManageView.Sidebar {
     struct GroupSection: View {
         @EnvironmentObject var viewModel: SidebarViewModel
-        @EnvironmentObject var dragSession: DragSession
+        @EnvironmentObject private var dragSession: DragSession
         let proxy: ScrollViewProxy
         @State private var drag: SidebarViewModel.Row?
         
@@ -103,11 +103,7 @@ extension ManageView.Sidebar.GroupSection {
             return _propose(dragPosition)?.operation == .move
         }
         /// Ids of a Workbench drag in flight, if any (#53).
-        private var _workbenchDragIds: [UUID]? {
-            guard let current = dragSession.current, current.source == .workbench else { return nil }
-            return current.ids
-        }
-        @EnvironmentObject private var dragSession: DragSession
+        private var _workbenchDragIds: [UUID]? { dragSession.payload(from: .workbench)?.ids }
         @State private var expandTask: Task<Void, Never>? = nil
         @State private var dragAnchor = DragAnchor()
         
@@ -117,6 +113,7 @@ extension ManageView.Sidebar.GroupSection {
         @State private var presentContextMenu = false
         
         @EnvironmentObject var viewModel: SidebarViewModel
+        @EnvironmentObject private var dragSession: DragSession
         
         var body: some View {
             HStack(alignment: .center, spacing: 0) {
@@ -188,21 +185,21 @@ extension ManageView.Sidebar.GroupSection {
                 return dragSession.begin(.sidebar, primaryId: row.id, ids: [row.id])
             } preview: {
                 CursorAnchoredDragPreview(anchor: dragAnchor) {
-                HStack(spacing: 8) {
-                    // TODO: reuse Image
-                    Image(systemName: image)
-                        .font(.system(size: 16))
-                        .frame(width: 16, height: 16, alignment: .center)
-                        .foregroundStyle(imageColor)
-                    Text(row.name)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.primary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
-                .cornerRadius(6)
-                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+                    HStack(spacing: 8) {
+                        // TODO: reuse Image
+                        Image(systemName: image)
+                            .font(.system(size: 16))
+                            .frame(width: 16, height: 16, alignment: .center)
+                            .foregroundStyle(imageColor)
+                        Text(row.name)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
+                    .cornerRadius(6)
+                    .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
             }
             .onDrop(of: [UTType.plainText], delegate: SidebarDropper(
@@ -397,7 +394,7 @@ private struct SidebarDropper: DropDelegate {
     let reorder: Dropper<SidebarViewModel.Row>
     let into: IntoDropper
 
-    private var fromWorkbench: Bool { session.current?.source == .workbench }
+    private var fromWorkbench: Bool { session.payload(from: .workbench) != nil }
 
     func dropEntered(info: DropInfo) {
         fromWorkbench ? into.dropEntered(info: info) : reorder.dropEntered(info: info)

@@ -507,25 +507,25 @@ fileprivate extension ManageView.Workbench {
                 return dragSession.begin(.workbench, primaryId: row.id, ids: dragIds)
             } preview: {
                 CursorAnchoredDragPreview(anchor: dragAnchor) {
-                HStack(spacing: 8) {
-                    if let multiMenu {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 14))
-                        Text(viewModel.summary(multiMenu.targets).text)
-                            .font(.system(size: 14))
-                            .foregroundStyle(.primary)
-                    } else {
-                        ViewHelper.icon(row.icon, side: 16)
-                        Text(row.title)
-                            .font(.system(size: 14))
-                            .foregroundStyle(.primary)
+                    HStack(spacing: 8) {
+                        if let multiMenu {
+                            Image(systemName: "square.stack.3d.up.fill")
+                                .font(.system(size: 14))
+                            Text(viewModel.summary(multiMenu.targets).text)
+                                .font(.system(size: 14))
+                                .foregroundStyle(.primary)
+                        } else {
+                            ViewHelper.icon(row.icon, side: 16)
+                            Text(row.title)
+                                .font(.system(size: 14))
+                                .foregroundStyle(.primary)
+                        }
                     }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.accentColor)
-                .cornerRadius(6)
-                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor)
+                    .cornerRadius(6)
+                    .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
             }
             .onDrop(of: [UTType.plainText], delegate: Dropper(
@@ -632,7 +632,7 @@ fileprivate extension ManageView.Workbench {
         
         private func _propose(_ position: DragPosition?) -> DropProposal? {
             // #53: Sidebar groups can't be dropped onto the Workbench.
-            if dragSession.current?.source == .sidebar {
+            if dragSession.payload(from: .sidebar) != nil {
                 return DropProposal(operation: .forbidden)
             }
             guard let position = position, let drag = drag else { return nil }

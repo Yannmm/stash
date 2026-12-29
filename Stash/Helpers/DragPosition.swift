@@ -103,10 +103,7 @@ struct IntoDropper: DropDelegate {
     let isValid: ([UUID]) -> Bool
     let onDrop: ([UUID]) -> Void
 
-    private var payload: DragSession.Payload? {
-        guard let current = session.current, current.source == .workbench else { return nil }
-        return current
-    }
+    private var payload: DragSession.Payload? { session.payload(from: .workbench) }
 
     func dropEntered(info: DropInfo) {
         dragPosition = .in

@@ -32,6 +32,11 @@ final class DragSession: ObservableObject {
         return NSItemProvider(object: primaryId.uuidString as NSString)
     }
 
+    /// The current session if it started in `source`.
+    func payload(from source: Source) -> Payload? {
+        current?.source == source ? current : nil
+    }
+
     func end() {
         current = nil
     }
