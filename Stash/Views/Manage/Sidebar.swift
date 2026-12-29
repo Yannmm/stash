@@ -12,6 +12,12 @@ extension ManageView {
     struct Sidebar: View {
         @StateObject var viewModel: SidebarViewModel
         let onOpenSettings: () -> Void
+        /// The row showing a drop indicator, shared by "All Bookmarks" and the group rows.
+        @State private var dragTarget: UUID?
+        // macOS 26 SwiftUI List reuse bug:
+        // Row @State leaks after drag reorder.
+        // Remove _version hack once fixed.
+        @State private var _version = 0
         
         var body: some View {
             ScrollViewReader { proxy in
@@ -20,20 +26,24 @@ extension ManageView {
                     GroupSection.Row(
                         row: viewModel.rootRow,
                         icon: "infinity",
+                        isRoot: true,
                         drag: .constant(nil),
-                        dragTarget: .constant(nil),
+                        dragTarget: $dragTarget,
                         onToggleExpansion: {},
                         onTap: {
                             viewModel.wrapper.selection = nil
                         },
-                        onDrop: { _, __, ___ in
-                            
+                        onDrop: { _, __, ___ in },
+                        onDropInto: { ids in
+                            viewModel.move(ids, into: nil)
+                            _version += 1
+                            dragTarget = nil
                         },
                         onDelete: { _ in },
                         onUngroup: { _ in }) { _, __ in
                             return .none
                         }
-                    GroupSection(proxy: proxy)
+                    GroupSection(proxy: proxy, dragTarget: $dragTarget, _version: $_version)
                 }
                 .padding(.horizontal, 16)
             }

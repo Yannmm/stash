@@ -75,13 +75,13 @@ extension CascadeJudge {
         move([subjectId], relativeTo: anchorId, position: position)
     }
 
-    /// Whether `ids` may be moved into `groupId` (Workbench → Sidebar drop, #53).
-    func canMove(_ ids: [UUID], into groupId: UUID) -> Bool {
+    /// Whether `ids` may be moved into `groupId`, or to the top level when nil (Sidebar drop, #53 / #57).
+    func canMove(_ ids: [UUID], into groupId: UUID?) -> Bool {
         BlockMove.isValidInto(ids, group: groupId, in: entries)
     }
 
-    /// Moves `ids` into `groupId`: entries not yet its direct children go first, in the given order. Single write.
-    func move(_ ids: [UUID], into groupId: UUID) {
+    /// Moves `ids` into `groupId` (nil = top level): entries not yet its direct children go first, in the given order. Single write.
+    func move(_ ids: [UUID], into groupId: UUID?) {
         guard case .moved(let result) = BlockMove.applyInto(ids, group: groupId, in: entries) else { return }
         update(result)
     }

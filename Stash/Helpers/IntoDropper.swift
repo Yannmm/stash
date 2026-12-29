@@ -6,18 +6,23 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Drop delegate for a Workbench drag landing on a Sidebar group row (#53).
+/// Drop delegate for an "into" drop on a Sidebar row: a Workbench drag onto a group (#53),
+/// or a Workbench or Sidebar drag onto "All Bookmarks" (#57).
 ///
 /// Only "into" is offered, wherever the cursor is on the row. The move runs only if the dropped
 /// provider carries the current session's primary id.
 struct IntoDropper: DropDelegate {
     let session: DragSession
+    /// Drag sources this row accepts.
+    var sources: Set<DragSession.Source> = [.workbench]
     @Binding var dragPosition: DragPosition?
     /// Whether the session's ids may move into this row's group.
     let isValid: ([UUID]) -> Bool
     let onDrop: ([UUID]) -> Void
 
-    private var payload: DragSession.Payload? { session.payload(from: .workbench) }
+    private var payload: DragSession.Payload? {
+        session.current.flatMap { sources.contains($0.source) ? $0 : nil }
+    }
 
     func dropEntered(info: DropInfo) {
         dragPosition = .in

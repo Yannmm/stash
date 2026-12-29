@@ -54,17 +54,17 @@ enum BlockMove {
         return _layout(result) == _layout(entries) ? .unchanged : .moved(result)
     }
 
-    /// Whether `ids` may be moved into `groupId`: refused if nothing would move
+    /// Whether `ids` may be moved into `groupId` (`nil` = top level): refused if nothing would move
     /// (all already direct children) or if a dragged group would land in its own subtree.
-    static func isValidInto(_ ids: [UUID], group groupId: UUID, in entries: [any Entry]) -> Bool {
+    static func isValidInto(_ ids: [UUID], group groupId: UUID?, in entries: [any Entry]) -> Bool {
         _incoming(ids, group: groupId, byId: _index(entries)) != nil
     }
 
-    /// Moves `ids` into `groupId` (Workbench → Sidebar drop).
+    /// Moves `ids` into `groupId`, or to the top level when `groupId` is nil (Sidebar drop, #53 / #57).
     ///
-    /// Entries not yet direct children of the group become its first children, in the given order.
+    /// Entries not yet direct children of the target become its first children, in the given order.
     /// - Parameter ids: entries to move, in visual order.
-    static func applyInto(_ ids: [UUID], group groupId: UUID, in entries: [any Entry]) -> Outcome {
+    static func applyInto(_ ids: [UUID], group groupId: UUID?, in entries: [any Entry]) -> Outcome {
         let byId = _index(entries)
         guard let incoming = _incoming(ids, group: groupId, byId: byId) else { return .refused }
         let block: [any Entry] = incoming.compactMap {
@@ -74,8 +74,14 @@ enum BlockMove {
         }
         let moving = Set(incoming)
         var result = entries.filter { !moving.contains($0.id) }
-        guard let index = result.firstIndex(where: { $0.id == groupId }) else { return .refused }
-        result.insert(contentsOf: block, at: index + 1)
+        let index: Int
+        if let groupId {
+            guard let groupIndex = result.firstIndex(where: { $0.id == groupId }) else { return .refused }
+            index = groupIndex + 1
+        } else {
+            index = 0
+        }
+        result.insert(contentsOf: block, at: index)
         return .moved(result)
     }
 
@@ -87,10 +93,15 @@ enum BlockMove {
         return byId
     }
 
-    /// Topmost `ids` that are not yet direct children of `groupId`, or nil if the move is refused.
-    private static func _incoming(_ ids: [UUID], group groupId: UUID, byId: [UUID: any Entry]) -> [UUID]? {
+    /// Topmost `ids` that are not yet direct children of `groupId` (`nil` = top level), or nil if the move is refused.
+    private static func _incoming(_ ids: [UUID], group groupId: UUID?, byId: [UUID: any Entry]) -> [UUID]? {
         let top = _topmost(ids, byId: byId)
-        guard _isValid(top, anchor: groupId, position: .in, byId: byId) else { return nil }
+        if let groupId {
+            guard _isValid(top, anchor: groupId, position: .in, byId: byId) else { return nil }
+        } else {
+            // The top level is always a container and sits inside no subtree.
+            guard top.allSatisfy({ byId[$0] != nil }) else { return nil }
+        }
         let incoming = top.filter { byId[$0]?.parentId != groupId }
         return incoming.isEmpty ? nil : incoming
     }

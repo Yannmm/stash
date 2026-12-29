@@ -13,14 +13,10 @@ extension ManageView.Sidebar {
         @EnvironmentObject var viewModel: SidebarViewModel
         @EnvironmentObject private var dragSession: DragSession
         let proxy: ScrollViewProxy
+        @Binding var dragTarget: UUID?
+        /// Bumped after every drop; see `Sidebar._version`.
+        @Binding var _version: Int
         @State private var drag: SidebarViewModel.Row?
-        
-        // macOS 26 SwiftUI List reuse bug:
-        // Row @State leaks after drag reorder.
-        // Remove _version hack once fixed.
-        @State private var _version = 0
-        
-        @State private var dragTarget: UUID?
         
         var body: some View {
             if viewModel.rows.count > 0 {
@@ -83,12 +79,14 @@ extension ManageView.Sidebar.GroupSection {
     struct Row: View {
         let row: SidebarViewModel.Row
         let icon: String?
+        /// The "All Bookmarks" row: drops move entries to the top level (#57); it can't be dragged.
+        var isRoot = false
         @Binding var drag: SidebarViewModel.Row?
         @Binding var dragTarget: UUID?
         let onToggleExpansion: () -> Void
         let onTap: () -> Void
         let onDrop: (UUID, UUID, DragPosition) -> Void
-        /// A Workbench drag dropped into this group (#53). The "All Bookmarks" root row has none yet (#57).
+        /// An "into" drop: a Workbench drag into this group (#53), or any drag onto "All Bookmarks" (#57).
         var onDropInto: ([UUID]) -> Void = { _ in }
         let onDelete: (UUID) -> Void
         let onUngroup: (UUID) -> Void
@@ -97,13 +95,19 @@ extension ManageView.Sidebar.GroupSection {
         
         @State private var dragPosition: DragPosition? = nil
         private var hasIndicator: Bool {
-            if let ids = _workbenchDragIds {
-                return dragPosition == .in && viewModel.canMove(ids, into: row.id)
+            if let ids = _intoDragIds {
+                return dragPosition == .in && viewModel.canMove(ids, into: _intoTarget)
             }
             return _propose(dragPosition)?.operation == .move
         }
-        /// Ids of a Workbench drag in flight, if any (#53).
-        private var _workbenchDragIds: [UUID]? { dragSession.payload(from: .workbench)?.ids }
+        /// Where an "into" drop on this row moves entries: the group, or the top level for "All Bookmarks".
+        private var _intoTarget: UUID? { isRoot ? nil : row.id }
+        /// Drag sources handled as "into" drops: only the Workbench on group rows (#53), both on "All Bookmarks" (#57).
+        private var _intoSources: Set<DragSession.Source> { isRoot ? [.workbench, .sidebar] : [.workbench] }
+        /// Ids of an in-flight drag this row handles as "into", if any.
+        private var _intoDragIds: [UUID]? {
+            dragSession.current.flatMap { _intoSources.contains($0.source) ? $0.ids : nil }
+        }
         @State private var expandTask: Task<Void, Never>? = nil
         @State private var dragAnchor = DragAnchor()
         
@@ -163,7 +167,8 @@ extension ManageView.Sidebar.GroupSection {
                         _indicator1()
                             .offset(y: -(Constant.dragIndicatorDot * 0.5))
                     case .in:
-                        _indicator2(childCount: viewModel.strideCount(row.id))
+                        // "All Bookmarks" highlights only itself, not the Groups section below.
+                        _indicator2(childCount: isRoot ? 0 : viewModel.strideCount(row.id))
                     case .after:
                         _indicator1()
                             .offset(y: height - Constant.dragIndicatorDot * 0.5)
@@ -179,7 +184,7 @@ extension ManageView.Sidebar.GroupSection {
                 onTap()
             }
             .trackingDragAnchor(dragAnchor)
-            .onDrag {
+            .if(!isRoot) { $0.onDrag {
                 drag = row
                 return dragSession.begin(.sidebar, primaryId: row.id, ids: [row.id])
             } preview: {
@@ -200,9 +205,10 @@ extension ManageView.Sidebar.GroupSection {
                     .cornerRadius(6)
                     .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
-            }
+            } }
             .onDrop(of: [.stashEntryRef], delegate: SidebarDropper(
                 session: dragSession,
+                intoSources: _intoSources,
                 reorder: Dropper(
                     id: row.id,
                     drag: $drag,
@@ -214,8 +220,9 @@ extension ManageView.Sidebar.GroupSection {
                 ),
                 into: IntoDropper(
                     session: dragSession,
+                    sources: _intoSources,
                     dragPosition: $dragPosition,
-                    isValid: { viewModel.canMove($0, into: row.id) },
+                    isValid: { viewModel.canMove($0, into: _intoTarget) },
                     onDrop: onDropInto
                 )
             ))
@@ -296,8 +303,9 @@ extension ManageView.Sidebar.GroupSection {
             // 2. The row has children (groupCount > 0)
             // 3. The row is not already expanded
             // 4. We're actually dragging something (not self)
-            let dragging = _workbenchDragIds != nil || (drag != nil && drag?.id != row.id)
-            guard position == .in,
+            let dragging = _intoDragIds != nil || (drag != nil && drag?.id != row.id)
+            guard !isRoot,
+                  position == .in,
                   row.groupCount > 0,
                   dragging else {
                 return
@@ -396,28 +404,29 @@ extension ManageView.Sidebar.GroupSection {
     }
 }
 
-/// Routes a Sidebar row's drop events: Workbench drags go "into" the group (#53),
+/// Routes a Sidebar row's drop events: drags from `intoSources` go "into" the row (#53, #57),
 /// everything else keeps the Sidebar's own before/in/after reorder.
 private struct SidebarDropper: DropDelegate {
     let session: DragSession
+    let intoSources: Set<DragSession.Source>
     let reorder: Dropper<SidebarViewModel.Row>
     let into: IntoDropper
 
-    private var fromWorkbench: Bool { session.payload(from: .workbench) != nil }
+    private var isInto: Bool { session.current.map { intoSources.contains($0.source) } ?? false }
 
     func dropEntered(info: DropInfo) {
-        fromWorkbench ? into.dropEntered(info: info) : reorder.dropEntered(info: info)
+        isInto ? into.dropEntered(info: info) : reorder.dropEntered(info: info)
     }
 
     func dropExited(info: DropInfo) {
-        fromWorkbench ? into.dropExited(info: info) : reorder.dropExited(info: info)
+        isInto ? into.dropExited(info: info) : reorder.dropExited(info: info)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        fromWorkbench ? into.dropUpdated(info: info) : reorder.dropUpdated(info: info)
+        isInto ? into.dropUpdated(info: info) : reorder.dropUpdated(info: info)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        fromWorkbench ? into.performDrop(info: info) : reorder.performDrop(info: info)
+        isInto ? into.performDrop(info: info) : reorder.performDrop(info: info)
     }
 }
