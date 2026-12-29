@@ -13,10 +13,10 @@ extension ManageView.Sidebar {
         @EnvironmentObject var viewModel: SidebarViewModel
         @EnvironmentObject private var dragSession: DragSession
         let proxy: ScrollViewProxy
+        @Binding var drag: SidebarViewModel.Row?
         @Binding var dragTarget: UUID?
         /// Bumped after every drop; see `Sidebar._version`.
-        @Binding var _version: Int
-        @State private var drag: SidebarViewModel.Row?
+        @Binding var version: Int
         
         var body: some View {
             if viewModel.rows.count > 0 {
@@ -38,12 +38,12 @@ extension ManageView.Sidebar {
                             onDrop: { id, subjectId, position in
                                 dragSession.end()
                                 viewModel.move(subjectId, relativeTo: id, position: position)
-                                _version += 1
+                                version += 1
                                 dragTarget = nil
                             },
                             onDropInto: { ids in
                                 viewModel.move(ids, into: row.id)
-                                _version += 1
+                                version += 1
                                 dragTarget = nil
                             },
                             onDelete: { id in
@@ -56,7 +56,7 @@ extension ManageView.Sidebar {
                                 viewModel.cascade(from: subjectId, to: id)
                             }
                         )
-                        .id("\(row.id)-\(_version)")
+                        .id("\(row.id)-\(version)")
                     }
                 } header: {
                     SectionHeader(title: "Groups")
@@ -65,7 +65,7 @@ extension ManageView.Sidebar {
                     // Wait for ancestor expansion to land in `rows` and lay out before scrolling.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            proxy.scrollTo("\(id)-\(_version)", anchor: .center)
+                            proxy.scrollTo("\(id)-\(version)", anchor: .center)
                         }
                         viewModel.wrapper.reveal = nil
                     }
@@ -105,9 +105,7 @@ extension ManageView.Sidebar.GroupSection {
         /// Drag sources handled as "into" drops: only the Workbench on group rows (#53), both on "All Bookmarks" (#57).
         private var _intoSources: Set<DragSession.Source> { isRoot ? [.workbench, .sidebar] : [.workbench] }
         /// Ids of an in-flight drag this row handles as "into", if any.
-        private var _intoDragIds: [UUID]? {
-            dragSession.current.flatMap { _intoSources.contains($0.source) ? $0.ids : nil }
-        }
+        private var _intoDragIds: [UUID]? { dragSession.payload(from: _intoSources)?.ids }
         @State private var expandTask: Task<Void, Never>? = nil
         @State private var dragAnchor = DragAnchor()
         
@@ -208,7 +206,6 @@ extension ManageView.Sidebar.GroupSection {
             } }
             .onDrop(of: [.stashEntryRef], delegate: SidebarDropper(
                 session: dragSession,
-                intoSources: _intoSources,
                 reorder: Dropper(
                     id: row.id,
                     drag: $drag,
@@ -404,15 +401,15 @@ extension ManageView.Sidebar.GroupSection {
     }
 }
 
-/// Routes a Sidebar row's drop events: drags from `intoSources` go "into" the row (#53, #57),
+/// Routes a Sidebar row's drop events: drags from `into.sources` go "into" the row (#53, #57),
 /// everything else keeps the Sidebar's own before/in/after reorder.
 private struct SidebarDropper: DropDelegate {
     let session: DragSession
-    let intoSources: Set<DragSession.Source>
     let reorder: Dropper<SidebarViewModel.Row>
     let into: IntoDropper
 
-    private var isInto: Bool { session.current.map { intoSources.contains($0.source) } ?? false }
+    /// Whether the drag in flight comes from a source `into` handles.
+    private var isInto: Bool { session.payload(from: into.sources) != nil }
 
     func dropEntered(info: DropInfo) {
         isInto ? into.dropEntered(info: info) : reorder.dropEntered(info: info)

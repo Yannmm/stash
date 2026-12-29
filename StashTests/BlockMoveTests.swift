@@ -210,6 +210,12 @@ struct BlockMoveTests {
         }
     }
 
+    @Test func rootWithNoIdsIsRefused() {
+        guard case .refused = BlockMove.applyInto([], group: nil, in: entries) else {
+            Issue.record("expected refusal"); return
+        }
+    }
+
     @Test func rootValidityAgreesWithApply() {
         #expect(BlockMove.isValidInto([b4, b1], group: nil, in: entries))
         #expect(BlockMove.isValidInto([b3, b1], group: nil, in: entries))

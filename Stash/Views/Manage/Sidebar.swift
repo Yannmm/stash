@@ -18,6 +18,8 @@ extension ManageView {
         // Row @State leaks after drag reorder.
         // Remove _version hack once fixed.
         @State private var _version = 0
+        /// The Sidebar group being dragged; cleared on any Sidebar drop, including onto "All Bookmarks".
+        @State private var drag: SidebarViewModel.Row?
         
         var body: some View {
             ScrollViewReader { proxy in
@@ -27,7 +29,7 @@ extension ManageView {
                         row: viewModel.rootRow,
                         icon: "infinity",
                         isRoot: true,
-                        drag: .constant(nil),
+                        drag: $drag,
                         dragTarget: $dragTarget,
                         onToggleExpansion: {},
                         onTap: {
@@ -38,12 +40,13 @@ extension ManageView {
                             viewModel.move(ids, into: nil)
                             _version += 1
                             dragTarget = nil
+                            drag = nil
                         },
                         onDelete: { _ in },
                         onUngroup: { _ in }) { _, __ in
                             return .none
                         }
-                    GroupSection(proxy: proxy, dragTarget: $dragTarget, _version: $_version)
+                    GroupSection(proxy: proxy, drag: $drag, dragTarget: $dragTarget, version: $_version)
                 }
                 .padding(.horizontal, 16)
             }

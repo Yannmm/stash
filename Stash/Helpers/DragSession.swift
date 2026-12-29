@@ -49,7 +49,12 @@ final class DragSession: ObservableObject {
 
     /// The current session if it started in `source`.
     func payload(from source: Source) -> Payload? {
-        current?.source == source ? current : nil
+        payload(from: [source])
+    }
+
+    /// The current session if it started in any of `sources`.
+    func payload(from sources: Set<Source>) -> Payload? {
+        current.flatMap { sources.contains($0.source) ? $0 : nil }
     }
 
     func end() {

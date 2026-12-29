@@ -20,9 +20,7 @@ struct IntoDropper: DropDelegate {
     let isValid: ([UUID]) -> Bool
     let onDrop: ([UUID]) -> Void
 
-    private var payload: DragSession.Payload? {
-        session.current.flatMap { sources.contains($0.source) ? $0 : nil }
-    }
+    private var payload: DragSession.Payload? { session.payload(from: sources) }
 
     func dropEntered(info: DropInfo) {
         dragPosition = .in
