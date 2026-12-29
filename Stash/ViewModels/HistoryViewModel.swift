@@ -87,6 +87,7 @@ extension Synchronizer.History.Record {
         guard let diff else { return nil }
         if diff.tooLarge { return "Diff too large" }
         if diff.isEmpty { return "No changes" }
-        return "+\(diff.added) −\(diff.removed)"
+        let size = "+\(diff.added) −\(diff.removed)"
+        return diff.truncated ? "\(size), truncated" : size
     }
 }

@@ -12,10 +12,13 @@ extension Synchronizer.History {
         let omitted: Int
         /// The documents were too long to diff, nothing else is set
         let tooLarge: Bool
-
+        /// No textual change, the transfer moved an identical document
         var isEmpty: Bool { !tooLarge && added == 0 && removed == 0 }
 
-        static let context = 3
+        /// Some lines were dropped by the size cap
+        var truncated: Bool { omitted > 0 }
+
+        static let contextLines = 3
         /// Above this many lines in both documents together the diff is skipped, Myers is quadratic in edits
         static let maxLines = 20_000
         /// Cap on stored line text, the history file is rewritten on every log
@@ -78,7 +81,7 @@ extension Synchronizer.History {
             return steps
         }
 
-        /// Groups changes into hunks, each with up to `context` unchanged lines around it; hunks whose
+        /// Groups changes into hunks, each with up to `contextLines` unchanged lines around it; hunks whose
         /// context would touch or overlap are merged, like `diff -U3`.
         private static func group(_ steps: [Step]) -> [Hunk] {
             let changed = steps.indices.filter { steps[$0].kind != .context }
@@ -86,7 +89,7 @@ extension Synchronizer.History {
             var ranges: [ClosedRange<Int>] = []
             var start = first, end = first
             for idx in changed.dropFirst() {
-                if idx - end <= 2 * context + 1 {
+                if idx - end <= 2 * contextLines + 1 {
                     end = idx
                 } else {
                     ranges.append(start...end)
@@ -96,8 +99,8 @@ extension Synchronizer.History {
             }
             ranges.append(start...end)
             return ranges.map { r in
-                let lo = max(0, r.lowerBound - context)
-                let hi = min(steps.count - 1, r.upperBound + context)
+                let lo = max(0, r.lowerBound - contextLines)
+                let hi = min(steps.count - 1, r.upperBound + contextLines)
                 let slice = steps[lo...hi]
                 return Hunk(oldStart: slice.first!.old,
                             newStart: slice.first!.new,
@@ -143,6 +146,13 @@ extension Synchronizer.History {
 
         var oldCount: Int { lines.filter { $0.kind != .added }.count }
         var newCount: Int { lines.filter { $0.kind != .removed }.count }
+
+        /// `@@ -a,b +c,d @@`. A side with no lines names the line before the hunk, like git (`-0,0` for an empty old side).
+        var header: String {
+            let a = oldCount == 0 ? oldStart - 1 : oldStart
+            let c = newCount == 0 ? newStart - 1 : newStart
+            return "@@ -\(a),\(oldCount) +\(c),\(newCount) @@"
+        }
     }
 
     struct Line: Codable, Equatable {

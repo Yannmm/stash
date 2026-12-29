@@ -125,7 +125,8 @@ private struct _ExtraInfo: View {
 
     var body: some View {
         if let diff = record.diff, let summary = record.diffSummary {
-            if diff.hunks.isEmpty {
+            // Nothing to open for "No changes" / "Diff too large"
+            if diff.isEmpty || diff.tooLarge {
                 Text(summary)
                     .foregroundStyle(.secondary)
             } else {

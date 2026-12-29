@@ -54,7 +54,7 @@ private struct _HunkHeader: View {
     let hunk: Synchronizer.History.Hunk
 
     var body: some View {
-        Text("@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@")
+        Text(hunk.header)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)

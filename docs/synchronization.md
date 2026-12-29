@@ -131,7 +131,9 @@ unified text) from the document the transfer **replaced** (`−`) to the one it 
 - **Push**: remote document → local document. The push downloads the remote document right before sending, one
   extra download per push. If that read fails the push still goes ahead and the entry has no diff; a missing
   remote document diffs as empty, so a first push shows every line as added.
-- Lines are compared exactly (`\r\n` counts as `\n`), computed on the `Lane` with the history write.
+- Lines are compared without whitespace normalisation; only line endings are unified (`\r\n` and `\n` both end a
+  line). The diff is computed on the `Lane` with the history write.
+- A transfer of an identical document stores an empty diff, shown as "No changes"; nil means no diff is available.
 - Above 20,000 lines in both documents together the diff is skipped (`tooLarge`). Stored line text is capped at
   256 KB, the rest is counted in `omitted`; `added` / `removed` are always the true totals.
 - `diff` is nil for every other entry and for records logged before #54. It is pruned and cleared with its record.
