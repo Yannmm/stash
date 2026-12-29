@@ -11,15 +11,12 @@ import UniformTypeIdentifiers
 extension ManageView.Sidebar {
     struct GroupSection: View {
         @EnvironmentObject var viewModel: SidebarViewModel
+        @EnvironmentObject private var dragSession: DragSession
         let proxy: ScrollViewProxy
-        @State private var drag: SidebarViewModel.Row?
-        
-        // macOS 26 SwiftUI List reuse bug:
-        // Row @State leaks after drag reorder.
-        // Remove _version hack once fixed.
-        @State private var _version = 0
-        
-        @State private var dragTarget: UUID?
+        @Binding var drag: SidebarViewModel.Row?
+        @Binding var dragTarget: UUID?
+        /// Bumped after every drop; see `Sidebar._version`.
+        @Binding var version: Int
         
         var body: some View {
             if viewModel.rows.count > 0 {
@@ -39,8 +36,14 @@ extension ManageView.Sidebar {
                                 viewModel.wrapper.selection = row.id
                             },
                             onDrop: { id, subjectId, position in
+                                dragSession.end()
                                 viewModel.move(subjectId, relativeTo: id, position: position)
-                                _version += 1
+                                version += 1
+                                dragTarget = nil
+                            },
+                            onDropInto: { ids in
+                                viewModel.move(ids, into: row.id)
+                                version += 1
                                 dragTarget = nil
                             },
                             onDelete: { id in
@@ -53,7 +56,7 @@ extension ManageView.Sidebar {
                                 viewModel.cascade(from: subjectId, to: id)
                             }
                         )
-                        .id("\(row.id)-\(_version)")
+                        .id("\(row.id)-\(version)")
                     }
                 } header: {
                     SectionHeader(title: "Groups")
@@ -62,7 +65,7 @@ extension ManageView.Sidebar {
                     // Wait for ancestor expansion to land in `rows` and lay out before scrolling.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            proxy.scrollTo("\(id)-\(_version)", anchor: .center)
+                            proxy.scrollTo("\(id)-\(version)", anchor: .center)
                         }
                         viewModel.wrapper.reveal = nil
                     }
@@ -76,19 +79,35 @@ extension ManageView.Sidebar.GroupSection {
     struct Row: View {
         let row: SidebarViewModel.Row
         let icon: String?
+        /// The "All Bookmarks" row: drops move entries to the top level (#57); it can't be dragged.
+        var isRoot = false
         @Binding var drag: SidebarViewModel.Row?
         @Binding var dragTarget: UUID?
         let onToggleExpansion: () -> Void
         let onTap: () -> Void
         let onDrop: (UUID, UUID, DragPosition) -> Void
+        /// An "into" drop: a Workbench drag into this group (#53), or any drag onto "All Bookmarks" (#57).
+        var onDropInto: ([UUID]) -> Void = { _ in }
         let onDelete: (UUID) -> Void
         let onUngroup: (UUID) -> Void
         let cascade: (UUID, UUID) -> CascadeOrder
         private var height: CGFloat { Constant.rowHeight }
         
         @State private var dragPosition: DragPosition? = nil
-        private var hasIndicator: Bool { _propose(dragPosition)?.operation == .move }
+        private var hasIndicator: Bool {
+            if let ids = _intoDragIds {
+                return dragPosition == .in && viewModel.canMove(ids, into: _intoTarget)
+            }
+            return _propose(dragPosition)?.operation == .move
+        }
+        /// Where an "into" drop on this row moves entries: the group, or the top level for "All Bookmarks".
+        private var _intoTarget: UUID? { isRoot ? nil : row.id }
+        /// Drag sources handled as "into" drops: only the Workbench on group rows (#53), both on "All Bookmarks" (#57).
+        private var _intoSources: Set<DragSession.Source> { isRoot ? [.workbench, .sidebar] : [.workbench] }
+        /// Ids of an in-flight drag this row handles as "into", if any.
+        private var _intoDragIds: [UUID]? { dragSession.payload(from: _intoSources)?.ids }
         @State private var expandTask: Task<Void, Never>? = nil
+        @State private var dragAnchor = DragAnchor()
         
         @State private var presentEditor = false
         @State private var presentDeletionAlert = false
@@ -96,6 +115,7 @@ extension ManageView.Sidebar.GroupSection {
         @State private var presentContextMenu = false
         
         @EnvironmentObject var viewModel: SidebarViewModel
+        @EnvironmentObject private var dragSession: DragSession
         
         var body: some View {
             HStack(alignment: .center, spacing: 0) {
@@ -120,7 +140,7 @@ extension ManageView.Sidebar.GroupSection {
                     .font(.system(size: 13))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Constant.horizontalPadding)
             .padding(.vertical, 8)
             .contentShape(Rectangle())
             .frame(height: height)
@@ -143,13 +163,13 @@ extension ManageView.Sidebar.GroupSection {
                     switch dragPosition! {
                     case .before:
                         _indicator1()
-                            .offset(y: -(Constant.dragIndicatorHeight * 0.5))
+                            .offset(y: -(Constant.dragIndicatorDot * 0.5))
                     case .in:
-                        _indicator2(childCount: viewModel.strideCount(row.id))
+                        // "All Bookmarks" highlights only itself, not the Groups section below.
+                        _indicator2(childCount: isRoot ? 0 : viewModel.strideCount(row.id))
                     case .after:
                         _indicator1()
-                            .offset(y: height - Constant.dragIndicatorHeight * 0.5)
-                        
+                            .offset(y: height - Constant.dragIndicatorDot * 0.5)
                     }
                 }
             }
@@ -161,35 +181,47 @@ extension ManageView.Sidebar.GroupSection {
             .onTapGesture {
                 onTap()
             }
-            .onDrag {
+            .trackingDragAnchor(dragAnchor)
+            .if(!isRoot) { $0.onDrag {
                 drag = row
-                return NSItemProvider(object: row.id.uuidString as NSString)
+                return dragSession.begin(.sidebar, primaryId: row.id, ids: [row.id])
             } preview: {
-                // Drag preview
-                HStack(spacing: 8) {
-                    // TODO: reuse Image
-                    Image(systemName: image)
-                        .font(.system(size: 16))
-                        .frame(width: 16, height: 16, alignment: .center)
-                        .foregroundStyle(imageColor)
-                    Text(row.name)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.primary)
+                CursorAnchoredDragPreview(anchor: dragAnchor) {
+                    HStack(spacing: 8) {
+                        // TODO: reuse Image
+                        Image(systemName: image)
+                            .font(.system(size: 16))
+                            .frame(width: 16, height: 16, alignment: .center)
+                            .foregroundStyle(imageColor)
+                        Text(row.name)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
+                    .cornerRadius(6)
+                    .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
-                .cornerRadius(6)
-                .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
-            }
-            .onDrop(of: [UTType.plainText], delegate: Dropper(
-                id: row.id,
-                drag: $drag,
-                dragPosition: $dragPosition,
-                rowHeight: height,
-                expanded: row.expanded,
-                onDrop: onDrop,
-                propose: _propose
+            } }
+            .onDrop(of: [.stashEntryRef], delegate: SidebarDropper(
+                session: dragSession,
+                reorder: Dropper(
+                    id: row.id,
+                    drag: $drag,
+                    dragPosition: $dragPosition,
+                    rowHeight: height,
+                    expanded: row.expanded,
+                    onDrop: onDrop,
+                    propose: _propose
+                ),
+                into: IntoDropper(
+                    session: dragSession,
+                    sources: _intoSources,
+                    dragPosition: $dragPosition,
+                    isValid: { viewModel.canMove($0, into: _intoTarget) },
+                    onDrop: onDropInto
+                )
             ))
             .onChange(of: dragPosition) { oldValue, newValue in
                 handleDragPositionChange(newValue)
@@ -268,10 +300,11 @@ extension ManageView.Sidebar.GroupSection {
             // 2. The row has children (groupCount > 0)
             // 3. The row is not already expanded
             // 4. We're actually dragging something (not self)
-            guard position == .in,
+            let dragging = _intoDragIds != nil || (drag != nil && drag?.id != row.id)
+            guard !isRoot,
+                  position == .in,
                   row.groupCount > 0,
-                  let drag = drag,
-                  drag.id != row.id else {
+                  dragging else {
                 return
             }
             
@@ -329,11 +362,19 @@ extension ManageView.Sidebar.GroupSection {
             row.selected ? Color.white : Color.accentColor
         }
         
+        /// Before/after line, indented to the row's depth: "after the group's last child" and
+        /// "before the group's next sibling" share a y, the indent tells them apart.
         private func _indicator1() -> some View {
-            Rectangle()
-                .fill(Color.accentColor)
-                .frame(height: Constant.dragIndicatorHeight)
-                .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                Circle()
+                    .strokeBorder(Color.accentColor, lineWidth: Constant.dragIndicatorHeight)
+                    .frame(width: Constant.dragIndicatorDot, height: Constant.dragIndicatorDot)
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: Constant.dragIndicatorHeight)
+            }
+            .padding(.leading, Constant.horizontalPadding + CGFloat(row.level) * Constant.leadingGap)
+            .allowsHitTesting(false)
         }
         
         private func _indicator2(childCount: Int) -> some View {
@@ -352,8 +393,37 @@ extension ManageView.Sidebar.GroupSection {
         enum Constant {
             static let rowHeight: CGFloat = 36
             static let dragIndicatorHeight: CGFloat = 2
+            static let dragIndicatorDot: CGFloat = 7
+            static let horizontalPadding: CGFloat = 12
             static let cornerRadius: CGFloat = 6
             static let leadingGap: CGFloat = 16
         }
+    }
+}
+
+/// Routes a Sidebar row's drop events: drags from `into.sources` go "into" the row (#53, #57),
+/// everything else keeps the Sidebar's own before/in/after reorder.
+private struct SidebarDropper: DropDelegate {
+    let session: DragSession
+    let reorder: Dropper<SidebarViewModel.Row>
+    let into: IntoDropper
+
+    /// Whether the drag in flight comes from a source `into` handles.
+    private var isInto: Bool { session.payload(from: into.sources) != nil }
+
+    func dropEntered(info: DropInfo) {
+        isInto ? into.dropEntered(info: info) : reorder.dropEntered(info: info)
+    }
+
+    func dropExited(info: DropInfo) {
+        isInto ? into.dropExited(info: info) : reorder.dropExited(info: info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        isInto ? into.dropUpdated(info: info) : reorder.dropUpdated(info: info)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isInto ? into.performDrop(info: info) : reorder.performDrop(info: info)
     }
 }

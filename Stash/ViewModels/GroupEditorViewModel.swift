@@ -23,8 +23,12 @@ class GroupEditorViewModel: ObservableObject {
     let mode: EntryEditor.Mode
     let housekeeper: Housekeeper
     
-    init(mode: EntryEditor.Mode, housekeeper: Housekeeper) {
+    /// Called with the new entry's id after a successful create.
+    private let onCreate: ((UUID) -> Void)?
+    
+    init(mode: EntryEditor.Mode, housekeeper: Housekeeper, onCreate: ((UUID) -> Void)? = nil) {
         self.mode = mode
+        self.onCreate = onCreate
         self.housekeeper = housekeeper
         
         switch mode {
@@ -72,6 +76,7 @@ class GroupEditorViewModel: ObservableObject {
                     housekeeper.storedEntries.insert(g, at: 0)
                 }
                 try housekeeper.save()
+                onCreate?(g.id)
                 
             case .update(let eid):
                 guard var old = housekeeper.storedEntries.first(where: { $0.id == eid }) as? Group else {

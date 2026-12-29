@@ -12,6 +12,8 @@ import Combine
 struct ManageView: View {
     @StateObject var wrapper: GroupSelectionWrapper
     @EnvironmentObject var housekeeper: Housekeeper
+    /// Drag in flight, shared so the Sidebar understands drags from the Workbench (#53).
+    @StateObject private var dragSession = DragSession()
     let onOpenSettings: () -> Void
     
     var body: some View {
@@ -26,6 +28,7 @@ struct ManageView: View {
         } detail: {
             Workbench(viewModel: WorkbenchViewModel(housekeeper: housekeeper, wrapper: wrapper))
         }
+        .environmentObject(dragSession)
         .navigationSplitViewStyle(.prominentDetail)   // 🔑 NOT balanced
         .toolbarBackground(.hidden, for: .windowToolbar)
         .frame(

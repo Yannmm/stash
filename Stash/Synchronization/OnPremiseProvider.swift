@@ -9,10 +9,14 @@ extension Synchronizer {
         
         private let directory: URL
         
-        init() {
-            let fmgr = FileManager.default
-            let support = fmgr.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            directory = support.appendingPathComponent("Stash", isDirectory: true)
+        /// `directory` defaults to `~/Library/Application Support/Stash`, tests pass a temp one.
+        init(directory: URL? = nil) {
+            if let directory {
+                self.directory = directory
+            } else {
+                let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+                self.directory = support.appendingPathComponent("Stash", isDirectory: true)
+            }
         }
                 
         // MARK: - Protocol conformance
@@ -47,9 +51,8 @@ extension Synchronizer {
             try data1.write(to: documentURL, options: .atomic)
             let sidecar = Sidecar.stamp()
             
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .secondsSince1970
-            let data2 = try encoder.encode(sidecar)
+            // Default date strategy, matching every other sidecar encoder/decoder
+            let data2 = try JSONEncoder().encode(sidecar)
             try data2.write(to: sidecarUrl, options: .atomic)
             return sidecar
         }

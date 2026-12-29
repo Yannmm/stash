@@ -7,6 +7,8 @@ struct SettingsView: View {
     
     @StateObject var updateChcker: UpdateChecker
     
+    let onShowHistory: () -> Void
+    
     @State private var importFileType: String.FileType? {
         didSet {
             guard let ft = importFileType else { return }
@@ -72,7 +74,7 @@ struct SettingsView: View {
                     )
                 }
                 VStack(alignment: .leading) {
-                    Toggle(isOn: $viewModel.collapseHistory) {
+                    Toggle(isOn: $viewModel.collapseRecentlyVisited) {
                         Text("Collapse History")
                     }
                     HStack {
@@ -110,6 +112,14 @@ struct SettingsView: View {
                                 return .handled
                             })
                     }
+                }
+                HStack {
+                    Text("History")
+                    Spacer()
+                    Button("Open") {
+                        onShowHistory()
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
             

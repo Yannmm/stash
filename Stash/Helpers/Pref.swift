@@ -22,7 +22,7 @@ class Pref {
         static let appShortcutModifiers = Entry<UInt>("appShortcutModifiers")
         static let searchShortcut = Entry<UInt32>("searchShortcut")
         static let searchShortcutModifiers = Entry<UInt>("searchShortcutModifiers")
-        static let collapseHistory = Entry<Bool>("collapseHistory")
+        static let collapseRecentlyVisited = Entry<Bool>("collapseRecentlyVisited")
         static let icloudSync = Entry<Bool>("icloudSync")
         static let launchOnLogin = Entry<Bool>("launchOnLogin")
         static let showDockIcon = Entry<Bool>("showDockIcon")

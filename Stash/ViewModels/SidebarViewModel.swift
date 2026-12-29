@@ -13,6 +13,8 @@ class SidebarViewModel: ObservableObject, CascadeJudge {
     @Published var hashtags: [Hashtag] = []
     @Published private(set) var rows: [Row] = []
     @Published private(set) var rootRow: Row!
+    /// Stable identity for the "All Bookmarks" row. Not an entry id: moves onto that row target `nil` (#57).
+    static let rootRowId = UUID()
     @Published var error: Error?
     /// True when every group that has subgroups is expanded.
     @Published private(set) var allExpanded = false
@@ -132,7 +134,7 @@ class SidebarViewModel: ObservableObject, CascadeJudge {
         Publishers.CombineLatest(housekeeper.$storedEntries, wrapper.$selection)
             .map { a, b in
                 Row(
-                    id: UUID(),
+                    id: Self.rootRowId,
                     name: "All Bookmarks",
                     level: 0,
                     expanded: false,

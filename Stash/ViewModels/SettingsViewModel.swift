@@ -12,7 +12,7 @@ import CombineExt
 import SwiftUI
 
 class SettingsViewModel: ObservableObject {
-    @Published var collapseHistory: Bool
+    @Published var collapseRecentlyVisited: Bool
     @Published var launchOnLogin: Bool
     @Published var showDockIcon: Bool
     @Published var importFromFile: URL?
@@ -78,7 +78,7 @@ class SettingsViewModel: ObservableObject {
         self.onApproachChange = onApproachChange
         self.onTapsynchronizerDescriptionLink = onTapsynchronizerDescriptionLink
         
-        collapseHistory = Pref.value(for: Pref.Key.collapseHistory) ?? false
+        collapseRecentlyVisited = Pref.value(for: Pref.Key.collapseRecentlyVisited) ?? false
         launchOnLogin = RocketLauncher.shared.enabled
         showDockIcon = Pref.value(for: Pref.Key.showDockIcon) ?? false
         synchronizerApproach = provider
@@ -99,10 +99,10 @@ class SettingsViewModel: ObservableObject {
     }
     
     private func bind() {
-        $collapseHistory
+        $collapseRecentlyVisited
             .dropFirst()
             .sink {
-                Pref.save(for: Pref.Key.collapseHistory, value: $0)
+                Pref.save(for: Pref.Key.collapseRecentlyVisited, value: $0)
             }
             .store(in: &cancellables)
         
@@ -207,31 +207,7 @@ class SettingsViewModel: ObservableObject {
 extension SettingsViewModel {
     /// Full sync status with its readiness, error detail and action links.
     var synchronizerDescription: AttributedString? {
-        guard let status = synchronizerStatus else { return nil }
-        var attr = AttributedString()
-        switch status.readiness {
-        case .success(let readiness):
-            attr += readiness.describe()
-        case .failure(let error):
-            var eAttr = AttributedString(error.localizedDescription)
-            eAttr.foregroundColor = .secondary
-            attr += AttributedString("🚫 \(status.approach.description) is not ready due to error: ") + eAttr
-        case nil:
-            break
-        }
-        if let error = status.error {
-            var eAttr = AttributedString("\n\n⚠️ An erro happened while \"\(error.0)\":\n")
-            eAttr += AttributedString(error.1.localizedDescription)
-            eAttr.foregroundColor = .secondary
-            attr += eAttr
-        }
-        if status.failed, status.retryable {
-            var rAttr = AttributedString(" Retry")
-            rAttr.foregroundColor = Color(nsColor: .linkColor)
-            rAttr.link = Synchronizer.Link.retry.url
-            attr += rAttr
-        }
-        return attr.characters.isEmpty ? nil : attr
+        synchronizerStatus?.description
     }
 }
 

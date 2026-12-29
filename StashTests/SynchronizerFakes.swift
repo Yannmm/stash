@@ -112,7 +112,7 @@ final class FakeRemote: Synchronizer.RemoteProvider, @unchecked Sendable {
     var documentGate: Gate?
 
     private let _readiness: CurrentValueSubject<Result<any Synchronizer.ProviderReadiness, Error>, Never>
-    private let _onArrive = PassthroughSubject<Sidecar?, Never>()
+    private let _onArrive = PassthroughSubject<Void, Never>()
     private let _strayError = PassthroughSubject<(String, Error)?, Never>()
 
     init(name: String = "remote", log: OpLog, ready: Bool = false) {
@@ -125,12 +125,20 @@ final class FakeRemote: Synchronizer.RemoteProvider, @unchecked Sendable {
 
     var strayError: AnyPublisher<(String, Error)?, Never> { _strayError.eraseToAnyPublisher() }
 
-    var onArrive: AnyPublisher<Sidecar?, Never> { _onArrive.eraseToAnyPublisher() }
+    var onArrive: AnyPublisher<Void, Never> { _onArrive.eraseToAnyPublisher() }
 
-    /// Simulates a poll tick reporting the current remote sidecar.
-    func tick() { _onArrive.send(storedSidecar.value) }
+    /// Simulates a poll tick, the Synchronizer then reads `storedSidecar`.
+    func tick() { _onArrive.send(()) }
 
-    func tick(_ sidecar: Sidecar?) { _onArrive.send(sidecar) }
+    /// Ticks until `condition` holds. A tick is dropped while the previous one is still finishing on the
+    /// lane, even after its effects are visible, so a single tick right after waiting on one may not land.
+    func tick(until condition: @escaping () -> Bool) async -> Bool {
+        await eventually { [self] in
+            if condition() { return true }
+            tick()
+            return false
+        }
+    }
 
     func setReady(_ flag: Bool) { _readiness.send(.success(FakeReadiness(ready: flag))) }
 
@@ -256,9 +264,11 @@ final class SyncHarness {
             localProvider: local,
             history: history
         )
-        sync.description
-            .sink { [descriptions] attr in
-                descriptions.mutate { $0.append(attr.map { String($0.characters) } ?? "") }
+        sync.status
+            .sink { [descriptions] status in
+                // Same rendering as the settings view, so assertions match what users read.
+                let text = status.description.map { String($0.characters) } ?? ""
+                descriptions.mutate { $0.append(text) }
             }
             .store(in: &cancellables)
         sync.onChange
@@ -287,17 +297,7 @@ final class FakePoller: Synchronizer.Polling, @unchecked Sendable {
 
     var polinterval: Duration { .milliseconds(20) }
 
-    let result = Locked<Result<Sidecar, Error>>(.failure(SyncError.fileNotFound("sidecar")))
-    let arrivals = Locked<[Sidecar?]>([])
-    let errors = Locked<[String]>([])
-    let calls = Locked(0)
+    let ticks = Locked(0)
 
-    func sidecar() async throws -> Sidecar {
-        calls.mutate { $0 += 1 }
-        return try result.value.get()
-    }
-
-    func setOnArrive(_ sidecar: Sidecar?) { arrivals.mutate { $0.append(sidecar) } }
-
-    func onPollError(_ error: Error) { errors.mutate { $0.append(error.localizedDescription) } }
+    func onTick() { ticks.mutate { $0 += 1 } }
 }

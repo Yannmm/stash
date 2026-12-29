@@ -21,9 +21,13 @@ provider's app folder (`/` on Dropbox and Baidu Pan, `Documents/` in the iCloud 
 ### Sidecar
 
 ```swift
-struct Sidecar { uid: UUID; timestamp: Date; prettyTimestamp: String?; device: String }
+struct Sidecar { format: Int; uid: UUID; timestamp: Date; prettyTimestamp: String?; device: String }
 ```
 
+- `format` is the sidecar format of the build that stamped it, copied unchanged on push/pull. `1` is
+  current (`timestamp` in seconds since 2001). A sidecar without the field (written up to 3.1.4) decodes as
+  `0`, legacy; only legacy sidecars get the seconds-since-1970 date repair (`Date.repairingLegacyEncoding`).
+  Readers ignore unknown keys, so older builds still read new sidecars.
 - `uid` identifies a **version**. A new uid is stamped by every local edit (`Sidecar.stamp()`), and copied
   unchanged on push/pull. Two sides with the same uid hold the same document.
 - `timestamp` is the wall-clock time of the edit on the editing device. It decides which side wins.
@@ -59,7 +63,8 @@ matching document to be in place.
 | `OAuthProvider` | `OAuthProvider.swift` | Base class for Dropbox and Baidu Pan: auth readiness, OAuth redirect and network observation, polling lifecycle, sidecar/document paths. Subclasses only implement auth and raw `download`/`upload`. |
 | `Polling` | `Polling.swift` | Mixin for remotes without push notifications (Dropbox, Baidu Pan). |
 | `Lane` | `Lane.swift` | Serial async queue so sync operations never interleave. |
-| `History` | `SyncHistory.swift` | Append-only audit log (last 100 entries) at `sync_history.json`. |
+| `History` | `SyncHistory.swift` | Per-device log of sync operations at `sync_history.json`, kept 10 days, shown in the Sync History window (#43). |
+| `History.Diff` | `HistoryDiff.swift` | Line diff of a transfer's replaced and incoming document, stored with its history entry (#54). |
 | `ProviderReadiness` | `Readiness.swift` | Per-provider "can I sync now" state (auth, reachability) plus its UI description. |
 | `SyncError` | `SyncError.swift` | Errors. `fileNotFound` is special: callers treat it as "absent", not as failure. |
 
@@ -88,14 +93,52 @@ Policy: **last writer wins by timestamp, uid checked first.**
 
 Guards:
 
-- **Push** skips (and logs `skip push_to_…`) if the local document is missing or empty.
-- **Pull** skips (and logs `skip download_from_…`) if the remote document is empty — an empty remote never
-  wipes local data.
+- **Push** skips (and logs a `trivial` entry, "local document is empty") if the local document is missing or empty.
+- **Pull** skips (and logs a `trivial` entry, "remote document is empty") if the remote document is empty — an
+  empty remote never wipes local data.
 - **Pull** with a remote sidecar but no remote document raises `SyncError.fileNotFound` — that is an
   abnormal remote state and is surfaced to the user.
 
-Successful transfers are logged to `History` as `push_to_<option>` / `download_from_<option>`. Errors are
-sent to the status line as `reconcile: <description>`.
+### History
+
+Every entry in `History` is a `Record` with a free-form `context` string, an `outcome` and, if one applies, the
+sidecar `Version` it concerns. `outcome` is one of:
+
+- `success`
+- `trivial(reason:)`: nothing to do. Covers no-op reconciles ("same sidecar", both sidecars absent) and the
+  empty-document skips above.
+- `failure(message:)`: the error's `localizedDescription`.
+
+| Context | Logged when |
+|---------|-------------|
+| `push to <Provider>` / `pull from <Provider>` | A reconcile pushes or pulls, or `save(document:)` pushes directly to the active remote (success or empty-document skip). |
+| `compare sidecars` | A reconcile finds nothing to do. |
+| `send sidecar & document to <option>` | Failure context when `save(document:)` fails to push. |
+| `local save sidecar & document` | `save(document:)` without a remote, or its local write fails. |
+| any error context | Every non-nil value sent to `_error` is logged as a `failure` under its context: `reconcile`, provider `strayError`s (poll / monitor), the readiness sidecar fetch, rotation, retry. |
+
+Readiness changes themselves are not logged. Consecutive failures or `trivial` entries with the same context and
+outcome collapse into one row with a `counter`; for a `trivial` entry the sidecar version must match as well.
+Successes never collapse, each transfer keeps its own diff. The Sync History window shows each row with an outcome
+icon, its context, the error, no-op reason or diff size, occurrence span and version.
+
+#### Diff (#54)
+
+A successful `push to` / `pull from` entry carries a `diff`: a line diff (3 context lines, structured hunks, not
+unified text) from the document the transfer **replaced** (`−`) to the one it **brought in** (`+`).
+
+- **Pull**: local document before the copy → downloaded remote document.
+- **Push**: remote document → local document. The push downloads the remote document right before sending, one
+  extra download per push. If that read fails the push still goes ahead and the entry has no diff; a missing
+  remote document diffs as empty, so a first push shows every line as added.
+- Lines are compared without whitespace normalisation; only line endings are unified (`\r\n` and `\n` both end a
+  line). The diff is computed on the `Lane` with the history write.
+- A transfer of an identical document stores an empty diff, shown as "No changes"; nil means no diff is available.
+- Above 20,000 lines in both documents together the diff is skipped (`tooLarge`). Stored line text is capped at
+  256 KB, the rest is counted in `omitted`; `added` / `removed` are always the true totals.
+- `diff` is nil for every other entry and for records logged before #54. It is pruned and cleared with its record.
+
+The Extra Info column shows `+N −M` (or "No changes" / "Diff too large"), clicking it opens the diff in a popover.
 
 `reconcile` takes the `provider` explicitly instead of reading the current approach, so if the user
 switches backend mid-operation, the sidecar and the document always come from the same provider.
@@ -126,9 +169,12 @@ launch and switching backend.
 These ticks are enqueued as **droppable**: if a tick is already waiting or running, new ticks are discarded
 (the next one retries). This stops slow networks from building a backlog.
 
+A tick that arrived before a push which has since finished is skipped and logged as a no-op, because its
+remote sidecar is out of date: reconciling against it could pull the pre-push version back over the save.
+
 ### 3. Save
 
-`save(document:)` writes locally (`local_edit`), then pushes directly to the active remote. If the push
+`save(document:)` writes locally, then pushes directly to the active remote. If the push
 fails (offline, expired token), the local copy is newer than remote, and the next poll tick or readiness
 event pushes it. Saves are **never dropped**.
 
@@ -198,9 +244,14 @@ If `pause`/`prepare` throws, the error is shown under the `retry <approach>` con
 - **Non-atomic remote pair.** The document and sidecar are uploaded separately. If the sidecar upload fails,
   other devices see no change; the next local-newer reconcile repairs it. If a reader downloads between
   the two uploads, it may see a new document with the old sidecar until the next tick.
-- **One redundant push.** A poll tick that read the remote sidecar just before a `save()` push can push the
-  same version again once. Harmless.
-- **Poll cost.** Dropbox / Baidu Pan download the sidecar every 10 s while active.
+- **One redundant push.** Stale ticks are only detected if they *arrive* before the push finishes. A poll
+  whose read was still in flight during a `save()` push arrives afterwards with the pre-push sidecar, and
+  usually just pushes the same version again once. If another device's clock is ahead, it can pull instead.
+- **Legacy sidecar dates.** Builds from `0054700` up to `7defd44` wrote the local sidecar date as seconds
+  since 1970, which decodes 31 years late. `Sidecar` and history decoding treat any date past 2048 as that
+  encoding and repair it.
+- **Poll cost.** Dropbox / Baidu Pan download the sidecar every 10 s while active. Each push also downloads the
+  remote document once, for the history diff.
 
 ## Testing
 
@@ -210,6 +261,7 @@ with a temporary `History` file. `FakeRemote.tick()` simulates a poll tick.
 
 `StashTests/SynchronizerTests.swift` covers every reconcile row and guard, the readiness trigger, approach
 switching, save and offline recovery, `Lane` ordering and dropping, the polling loop (backoff, pause,
-restart), `History`, and two-device convergence.
+restart), `History` (persistence, pruning, collapsing), what each sync path logs to history (including each transfer's diff),
+and two-device convergence. `StashTests/HistoryDiffTests.swift` covers the diff itself.
 
 Run: `xcodebuild test -project Stash.xcodeproj -scheme Stash -destination 'platform=macOS' -only-testing:StashTests`
