@@ -260,18 +260,16 @@ fileprivate extension ManageView.Workbench {
                            let anchor = anchors[index] {
                             let frame = proxy[anchor]
                             switch position {
-                            case .before:
+                            case .before, .after:
+                                // Indented to the anchor's depth: "after the group's last child" and
+                                // "before the group's next sibling" share a y, the indent tells them apart.
+                                let level = index < viewModel.rows.count ? viewModel.rows[index].level : 0
+                                let indent = min(Constant.leading1 + CGFloat(level) * Constant.indentWidth, frame.width)
                                 _indicator1()
+                                    .frame(width: frame.width - indent)
                                     .position(
-                                        x: frame.midX,
-                                        y: frame.minY
-                                    )
-                                    .zIndex(1)
-                            case .after:
-                                _indicator1()
-                                    .position(
-                                        x: frame.midX,
-                                        y: frame.maxY
+                                        x: frame.minX + indent + (frame.width - indent) / 2,
+                                        y: position == .before ? frame.minY : frame.maxY
                                     )
                                     .zIndex(1)
                             case .in:
@@ -306,11 +304,15 @@ fileprivate extension ManageView.Workbench {
         }
 
         private func _indicator1() -> some View {
-            Rectangle()
-                .fill(Color.accentColor)
-                .frame(height: Constant.dragIndicatorHeight)
-                .allowsHitTesting(false)
-            
+            HStack(spacing: 0) {
+                Circle()
+                    .strokeBorder(Color.accentColor, lineWidth: Constant.dragIndicatorHeight)
+                    .frame(width: Constant.dragIndicatorDot, height: Constant.dragIndicatorDot)
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: Constant.dragIndicatorHeight)
+            }
+            .allowsHitTesting(false)
         }
         
         private func _indicator2(childCount: Int) -> some View {
@@ -720,7 +722,7 @@ fileprivate extension ManageView.Workbench {
                 ForEach(0..<row.trail.count, id: \.self) { index in
                     Rectangle()
                         .frame(width: 1)
-                        .frame(width: 12)
+                        .frame(width: Constant.indentWidth)
                         .frame(maxHeight: .infinity)
                         .foregroundColor(indentColor(index))
                 }
@@ -833,6 +835,9 @@ fileprivate extension ManageView.Workbench {
         static let iconWidth: CGFloat = 16
         
         static let dragIndicatorHeight: CGFloat = 2
+        static let dragIndicatorDot: CGFloat = 7
+        /// Width of one nesting level in the Name column.
+        static let indentWidth: CGFloat = 12
         
         static let cornerRadius: CGFloat = 2
     }

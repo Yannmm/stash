@@ -138,7 +138,7 @@ extension ManageView.Sidebar.GroupSection {
                     .font(.system(size: 13))
                     .foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Constant.horizontalPadding)
             .padding(.vertical, 8)
             .contentShape(Rectangle())
             .frame(height: height)
@@ -161,13 +161,12 @@ extension ManageView.Sidebar.GroupSection {
                     switch dragPosition! {
                     case .before:
                         _indicator1()
-                            .offset(y: -(Constant.dragIndicatorHeight * 0.5))
+                            .offset(y: -(Constant.dragIndicatorDot * 0.5))
                     case .in:
                         _indicator2(childCount: viewModel.strideCount(row.id))
                     case .after:
                         _indicator1()
-                            .offset(y: height - Constant.dragIndicatorHeight * 0.5)
-                        
+                            .offset(y: height - Constant.dragIndicatorDot * 0.5)
                     }
                 }
             }
@@ -358,11 +357,19 @@ extension ManageView.Sidebar.GroupSection {
             row.selected ? Color.white : Color.accentColor
         }
         
+        /// Before/after line, indented to the row's depth: "after the group's last child" and
+        /// "before the group's next sibling" share a y, the indent tells them apart.
         private func _indicator1() -> some View {
-            Rectangle()
-                .fill(Color.accentColor)
-                .frame(height: Constant.dragIndicatorHeight)
-                .allowsHitTesting(false)
+            HStack(spacing: 0) {
+                Circle()
+                    .strokeBorder(Color.accentColor, lineWidth: Constant.dragIndicatorHeight)
+                    .frame(width: Constant.dragIndicatorDot, height: Constant.dragIndicatorDot)
+                Rectangle()
+                    .fill(Color.accentColor)
+                    .frame(height: Constant.dragIndicatorHeight)
+            }
+            .padding(.leading, Constant.horizontalPadding + CGFloat(row.level) * Constant.leadingGap)
+            .allowsHitTesting(false)
         }
         
         private func _indicator2(childCount: Int) -> some View {
@@ -381,6 +388,8 @@ extension ManageView.Sidebar.GroupSection {
         enum Constant {
             static let rowHeight: CGFloat = 36
             static let dragIndicatorHeight: CGFloat = 2
+            static let dragIndicatorDot: CGFloat = 7
+            static let horizontalPadding: CGFloat = 12
             static let cornerRadius: CGFloat = 6
             static let leadingGap: CGFloat = 16
         }
