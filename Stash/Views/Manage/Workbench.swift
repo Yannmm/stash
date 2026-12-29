@@ -245,6 +245,13 @@ fileprivate extension ManageView.Workbench {
                         }
                     }
                 }
+                .onChange(of: dragSession.current) { _, current in
+                    // A drop elsewhere (e.g. onto a Sidebar group) ends the session; drop our copy too.
+                    if current == nil {
+                        drag = nil
+                        dragIds = []
+                    }
+                }
                 .overlayPreferenceValue(RowFrameKey.self) { anchors in
                     GeometryReader { proxy in
                         if let index = dragTarget?.0,
@@ -493,7 +500,7 @@ fileprivate extension ManageView.Workbench {
                 }
                 .frame(width: 400)
             }
-            .trackingDragAnchor($dragAnchor)
+            .trackingDragAnchor(dragAnchor)
             .onDrag {
                 drag = row
                 if let multiMenu {
@@ -528,7 +535,7 @@ fileprivate extension ManageView.Workbench {
                     .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
             }
-            .onDrop(of: [UTType.plainText], delegate: Dropper(
+            .onDrop(of: [.stashEntryRef], delegate: Dropper(
                 id: row.id,
                 drag: $drag,
                 dragPosition: $dragPosition,

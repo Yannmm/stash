@@ -29,8 +29,6 @@ extension ManageView {
                         onDrop: { _, __, ___ in
                             
                         },
-                        // Root drop target is #57.
-                        onDropInto: { _ in },
                         onDelete: { _ in },
                         onUngroup: { _ in }) { _, __ in
                             return .none

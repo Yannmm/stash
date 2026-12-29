@@ -11,22 +11,25 @@ import SwiftUI
 /// For a wide row the preview starts far from the cursor (centred on the row) and stays there for the
 /// whole drag. Making the preview exactly the source's size, transparent except for the content placed
 /// at the cursor, puts the content right under the cursor wherever the row was grabbed.
-struct DragAnchor: Equatable {
+///
+/// A plain reference box, not observed: the cursor location changes on every mouse move, and
+/// only the preview (built when a drag starts) reads it, so writing it must not redraw the row.
+final class DragAnchor {
     var location: CGPoint = .zero
     var size: CGSize = .zero
 }
 
 extension View {
     /// Records the cursor location and size of this view into `anchor`. Apply right before `.onDrag`.
-    func trackingDragAnchor(_ anchor: Binding<DragAnchor>) -> some View {
+    func trackingDragAnchor(_ anchor: DragAnchor) -> some View {
         self
             .onContinuousHover(coordinateSpace: .local) { phase in
                 if case .active(let location) = phase {
-                    anchor.wrappedValue.location = location
+                    anchor.location = location
                 }
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                anchor.wrappedValue.size = size
+                anchor.size = size
             }
     }
 }

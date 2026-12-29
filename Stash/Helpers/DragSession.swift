@@ -4,13 +4,21 @@
 //
 
 import Foundation
+import UniformTypeIdentifiers
+
+extension UTType {
+    /// Private drag type for in-app entry drags (#53). Only Stash's own drags carry it,
+    /// so drops from other apps never reach the Sidebar or Workbench drop handlers.
+    static let stashEntryRef = UTType(exportedAs: "com.rendezvousauoaradis.stash.entry-ref")
+}
 
 /// The in-app drag currently in flight, shared by the Sidebar and the Workbench so a drop
 /// in one view can understand a drag that started in the other (#53).
 ///
 /// SwiftUI has no "drag ended" callback, so a cancelled drag leaves a stale session behind.
-/// Each `onDrag` replaces it, and drop handlers only trust it when the dropped provider
-/// carries the session's `primaryId` (see `matches`).
+/// That is harmless: drop targets accept only `UTType.stashEntryRef`, so the only drags they
+/// see are Stash's own, and each of those starts with `begin`, replacing the session.
+/// `performDrop` also checks that the dropped provider carries the session's `primaryId`.
 final class DragSession: ObservableObject {
     enum Source {
         case workbench
@@ -29,7 +37,14 @@ final class DragSession: ObservableObject {
 
     func begin(_ source: Source, primaryId: UUID, ids: [UUID]) -> NSItemProvider {
         current = Payload(source: source, primaryId: primaryId, ids: ids)
-        return NSItemProvider(object: primaryId.uuidString as NSString)
+        let provider = NSItemProvider()
+        let data = Data(primaryId.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.stashEntryRef.identifier,
+                                            visibility: .ownProcess) { completion in
+            completion(data, nil)
+            return nil
+        }
+        return provider
     }
 
     /// The current session if it started in `source`.
@@ -41,9 +56,10 @@ final class DragSession: ObservableObject {
         current = nil
     }
 
-    /// Whether `text` (the dropped provider's plain-text payload) belongs to the current session.
-    func matches(_ text: String?) -> Bool {
-        guard let current, let text, let id = UUID(uuidString: text) else { return false }
+    /// Whether `data` (the dropped provider's `stashEntryRef` payload) belongs to the current session.
+    func matches(_ data: Data?) -> Bool {
+        guard let current, let data,
+              let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { return false }
         return id == current.primaryId
     }
 }

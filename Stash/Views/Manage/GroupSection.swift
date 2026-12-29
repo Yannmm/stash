@@ -88,8 +88,8 @@ extension ManageView.Sidebar.GroupSection {
         let onToggleExpansion: () -> Void
         let onTap: () -> Void
         let onDrop: (UUID, UUID, DragPosition) -> Void
-        /// A Workbench drag dropped into this group (#53).
-        let onDropInto: ([UUID]) -> Void
+        /// A Workbench drag dropped into this group (#53). The "All Bookmarks" root row has none yet (#57).
+        var onDropInto: ([UUID]) -> Void = { _ in }
         let onDelete: (UUID) -> Void
         let onUngroup: (UUID) -> Void
         let cascade: (UUID, UUID) -> CascadeOrder
@@ -179,7 +179,7 @@ extension ManageView.Sidebar.GroupSection {
             .onTapGesture {
                 onTap()
             }
-            .trackingDragAnchor($dragAnchor)
+            .trackingDragAnchor(dragAnchor)
             .onDrag {
                 drag = row
                 return dragSession.begin(.sidebar, primaryId: row.id, ids: [row.id])
@@ -202,7 +202,7 @@ extension ManageView.Sidebar.GroupSection {
                     .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
             }
-            .onDrop(of: [UTType.plainText], delegate: SidebarDropper(
+            .onDrop(of: [.stashEntryRef], delegate: SidebarDropper(
                 session: dragSession,
                 reorder: Dropper(
                     id: row.id,
